@@ -3,9 +3,11 @@
     mir <mission name>        drive the MiR (the arm goes home first)
     pick <target>             pick at a taught target (opens/closes the oven door if the target has one)
     place <target>            place at a taught target
+    place <target> shift X Y  ... with the spot moved X, Y mm sideways (gripper's own axes) - accuracy tests
     door open|close <oven>    move an oven door by hand
     home                      arm to the home pose
     wait <seconds>            pause
+    ask <message>             pause until Continue is pressed on the page (e.g. "park the MiR at the left edge")
     # anything after a hash is a comment
 """
 import time
@@ -31,8 +33,20 @@ def parse(text, missions=()):
             if missions and arg not in missions:
                 raise ValueError(f"line {n}: no MiR mission called '{arg}'")
         elif cmd in ("pick", "place"):
-            if arg not in targets:
-                raise ValueError(f"line {n}: no taught target '{arg}'")
+            words = arg.split()
+            shift = (0.0, 0.0)
+            if len(words) == 4 and words[1] == "shift":
+                try:
+                    shift = (float(words[2]), float(words[3]))
+                except ValueError:
+                    raise ValueError(f"line {n}: use '{cmd} <target> shift <x mm> <y mm>'") from None
+                if max(map(abs, shift)) > 60:
+                    raise ValueError(f"line {n}: shift at most 60 mm")
+            elif len(words) != 1:
+                raise ValueError(f"line {n}: use '{cmd} <target>' or '{cmd} <target> shift <x mm> <y mm>'")
+            if words[0] not in targets:
+                raise ValueError(f"line {n}: no taught target '{words[0]}'")
+            arg = (words[0], shift)
         elif cmd == "door":
             how, _, oven = arg.partition(" ")
             if how not in ("open", "close") or oven.strip() not in ovens:
@@ -42,6 +56,9 @@ def parse(text, missions=()):
         elif cmd == "home":
             if "home" not in load("poses"):
                 raise ValueError(f"line {n}: no 'home' pose saved yet")
+        elif cmd == "ask":
+            if not arg:
+                raise ValueError(f"line {n}: ask needs a message")
         elif cmd == "wait":
             try:
                 arg = float(arg)
@@ -50,11 +67,21 @@ def parse(text, missions=()):
             if not 0 < arg <= 3600:
                 raise ValueError(f"line {n}: wait 0-3600 s")
         else:
-            raise ValueError(f"line {n}: unknown command '{cmd}' (use mir, pick, place, door, home, wait)")
+            raise ValueError(f"line {n}: unknown command '{cmd}' (use mir, pick, place, door, home, wait, ask)")
         steps.append((n, cmd, arg))
     if not steps:
         raise ValueError("the recipe is empty")
     return steps
+
+
+def text(cmd, arg):
+    """A step back as a line, for the log."""
+    if cmd in ("pick", "place"):
+        target, (x, y) = arg
+        return f"{cmd} {target}" + (f" shift {x:g} {y:g}" if x or y else "")
+    if cmd == "door":
+        return f"door {arg[0]} {arg[1]}"
+    return f"{cmd} {arg}".rstrip()
 
 
 def run(ur, steps, jobs, mir, oven):
@@ -64,12 +91,13 @@ def run(ur, steps, jobs, mir, oven):
         if jobs.stop_requested:
             raise RuntimeError("stopped by user")
         jobs.step = i
-        jobs.say(f"step {i + 1}/{len(steps)}: {cmd} {' '.join(arg) if isinstance(arg, tuple) else arg}".rstrip())
+        jobs.say(f"step {i + 1}/{len(steps)}: {text(cmd, arg)}")
         if cmd == "mir":
             ur.go("home")  # never drive with the arm out
             mir.run_mission(arg, ur.log, lambda: jobs.stop_requested)
         elif cmd in ("pick", "place"):
-            getattr(ur, cmd)(arg)
+            target, shift = arg
+            getattr(ur, cmd)(target, shift)
             if "home" in load("poses"):
                 ur.go("home")
         elif cmd == "door":
@@ -77,6 +105,8 @@ def run(ur, steps, jobs, mir, oven):
             getattr(oven(name), "open" if how == "open" else "close")(ur.log)
         elif cmd == "home":
             ur.go("home")
+        elif cmd == "ask":
+            ur.wait(arg)
         elif cmd == "wait":
             end = time.time() + arg
             while time.time() < end:

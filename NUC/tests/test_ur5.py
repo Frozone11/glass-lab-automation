@@ -216,6 +216,16 @@ def test_target_without_waypoints(tmp_path, monkeypatch):
     assert rob.do == {config.GRIP_OPEN_DO: True, config.GRIP_CLOSE_DO: False}
 
 
+def test_place_with_shift(setup):
+    ur, rob, cam = setup
+    rob.moves.clear()
+    ur.wait = lambda m: "next"
+    ur.place("oven1", shift=(8, -4))
+    at = rob.moves[-5]                                          # grasp pose (before back up + 2 waypoints + clear)
+    expected = GRASP @ to_T([0.008, -0.004, 0, 0, 0, 0])
+    assert np.allclose(at, expected, atol=1e-6)
+
+
 def test_approach_below_grasp_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
     monkeypatch.setattr("ur5.arm.time.sleep", lambda s: None)

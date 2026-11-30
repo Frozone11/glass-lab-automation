@@ -256,7 +256,7 @@ class UR5:
         self.move("moveL", to_pose(T_bt @ np.array(t["tag_view"])), config.SPEED * 3, config.ACC, "close view")
         return self.locate(self.tag(t))                                 # fine, same view as when taught
 
-    def _run(self, name, action):
+    def _run(self, name, action, shift=(0, 0)):
         """close view -> (clear pose, open door) -> waypoints -> approach -> straight down -> action ->
         straight up -> waypoints backwards -> (clear pose, close door). The caller then goes home/idle."""
         t = load("targets")[name]
@@ -269,6 +269,10 @@ class UR5:
             oven.open(self.log)
         path = [T_bt @ np.array(P) for P in t.get("path", [])]
         grasp = T_bt @ np.array(t["tag_grasp"])
+        if any(shift):  # accuracy test: move the spot sideways in the gripper's own x/y (fixed to the station)
+            S = np.eye(4)
+            S[:2, 3] = np.array(shift) / 1000
+            grasp = grasp @ S
         pre = grasp.copy()
         pre[2, 3] += t.get("approach_height", config.APPROACH)  # straight above in the base frame: vertical gripper
         for i, P in enumerate(path):
@@ -284,9 +288,9 @@ class UR5:
         if oven:
             oven.close(self.log)
 
-    def pick(self, name):
+    def pick(self, name, shift=(0, 0)):
         self.gripper(close=False)
-        self._run(name, lambda: self.gripper(close=True))
+        self._run(name, lambda: self.gripper(close=True), shift)
 
-    def place(self, name):
-        self._run(name, lambda: self.gripper(close=False))
+    def place(self, name, shift=(0, 0)):
+        self._run(name, lambda: self.gripper(close=False), shift)

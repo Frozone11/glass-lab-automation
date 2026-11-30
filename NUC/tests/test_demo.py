@@ -27,9 +27,9 @@ home
 
 def test_parse_ok():
     steps = demo.parse(RECIPE, missions=["go to oven1", "go to table"])
-    assert [(c, a) for _, c, a in steps] == [("mir", "go to oven1"), ("pick", "oven1"), ("mir", "go to table"),
-                                            ("place", "spot"), ("door", ("close", "oven1")), ("wait", 0.1),
-                                            ("home", "")]
+    assert [(c, a) for _, c, a in steps] == [("mir", "go to oven1"), ("pick", ("oven1", (0, 0))),
+                                            ("mir", "go to table"), ("place", ("spot", (0, 0))),
+                                            ("door", ("close", "oven1")), ("wait", 0.1), ("home", "")]
     assert steps[0][0] == 2                                       # line numbers count blank lines too
 
 
@@ -43,10 +43,20 @@ def test_parse_ok():
     ("wait soon", "number of seconds"),
     ("wait 99999", "0-3600"),
     ("# only a comment", "empty"),
+    ("place spot shift 8", "shift <x mm> <y mm>"),
+    ("place spot shift a b", "shift <x mm> <y mm>"),
+    ("place spot shift 80 0", "at most 60 mm"),
+    ("ask", "needs a message"),
 ])
 def test_parse_errors(text, error):
     with pytest.raises(ValueError, match=error):
         demo.parse(text, missions=["go to oven1"])
+
+
+def test_shift_and_ask():
+    steps = demo.parse("place spot shift 8 -16\nask park at the left edge")
+    assert [(c, a) for _, c, a in steps] == [("place", ("spot", (8.0, -16.0))), ("ask", "park at the left edge")]
+    assert demo.text("place", ("spot", (8.0, -16.0))) == "place spot shift 8 -16"
 
 
 def test_missions_not_checked_when_mir_unreachable():
