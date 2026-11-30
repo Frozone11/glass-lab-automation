@@ -29,4 +29,6 @@ MIR_MISSION_TIMEOUT = 600       # s to wait for a mission (driving to a station)
 
 WEB_PORT = 8000                 # control page: http://<NUC-IP>:8000
 
+ALLOW_CONFIG_SWITCH = True      # True = switch with a joint move (debugging), False = refuse (final demo)
+
 DATA = Path.home() / "glaslab-data"   # calibration + taught poses: per device, outside the repo so git never sees it

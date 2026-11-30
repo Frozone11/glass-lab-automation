@@ -91,14 +91,22 @@ def test_hand_eye():
 
 # ---------- arm, with a fake robot + camera ----------
 class FakeRobot:
-    """Stands in for the ur_rtde control/receive/io interfaces. 'Joints' are just the TCP pose."""
+    """Stands in for the ur_rtde control/receive/io interfaces. 'Joints' are the TCP pose plus a 7th value for the
+    arm configuration (0 or 1, like wrist 1 turned 180 deg): a straight move keeps it, a joint move sets it."""
     def __init__(self):
         self.T = to_T([0.3, 0, 0.4, np.pi, 0, 0])
-        self.moves, self.do = [], {}
+        self.branch = 0
+        self.moves, self.do, self.joint_moves = [], {}, []
 
     def getActualTCPPose(self): return to_pose(self.T)
-    def getActualQ(self): return to_pose(self.T)
-    def moveJ(self, q, *a): self.T = to_T(q); return True
+    def getActualQ(self): return to_pose(self.T) + [self.branch]
+    def getInverseKinematics(self, pose, qnear): return list(pose) + [qnear[6] if len(qnear) > 6 else 0]
+
+    def moveJ(self, q, *a):
+        self.T = to_T(q[:6])
+        self.branch = q[6] if len(q) > 6 else self.branch
+        self.joint_moves.append(list(q))
+        return True
     def moveL(self, p, *a): self.T = to_T(p); self.moves.append(self.T.copy()); return True
     def isProgramRunning(self): return True
     def stopScript(self): pass
@@ -235,11 +243,50 @@ def test_touch_up_saves_new_grasp_only(setup):
     ur.touch_up("oven1")
     after = load("targets")["oven1"]
     assert np.allclose(np.array(cam.tag) @ np.array(after["tag_grasp"]), new_spot, atol=1e-9)
-    assert {k: v for k, v in after.items() if k != "tag_grasp"} == {k: v for k, v in before.items() if k != "tag_grasp"}
+    same = lambda d: {k: v for k, v in d.items() if k not in ("tag_grasp", "q_grasp")}  # touch-up changes only these
+    assert same(after) == same(before)
     rob.moves.clear()
     ur.wait = lambda m: "next"
     ur.place("oven1")                                           # next place goes to the touched-up spot
     assert np.allclose(rob.moves[5], new_spot, atol=1e-6)
+
+
+def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
+    """Search pose saved in the other configuration (wrist 1 turned): the run must switch back to the taught one
+    with a joint move before the straight moves - a straight move would keep the wrong one."""
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "GRIP_TIME", 0)
+    monkeypatch.setattr("ur5.arm.time.sleep", lambda s: None)
+    from ur5.arm import save
+    save("poses", {"search": to_pose(SEARCH) + [1]})            # general search pose: configuration 1
+    rob = FakeRobot()
+    X = to_T([0.0, 0.06, 0.03, 0, 0, 0])
+    cam = FakeCam(rob, X, yaw([0.5, 0.1, 0.0], 0))
+    steps = iter([VIEW, OUT, None, APPROACH, GRASP])
+
+    def user(msg):                                              # everything taught in configuration 0
+        T = next(steps)
+        if T is None:
+            return "done"
+        rob.T, rob.branch = T, 0
+        return "next"
+
+    ur = UR5(rob, rob, rob, cam, user, log=lambda line: None)
+    ur.X = X
+    ur.teach("table", 0)
+    rob.T, rob.branch, rob.joint_moves = to_T([0.3, 0, 0.4, np.pi, 0, 0]), 0, []
+    seen = []
+    real_moveL = rob.moveL
+    rob.moveL = lambda p, *a: (seen.append(rob.branch), real_moveL(p, *a))[1]
+    ur.pick("table")
+    assert rob.joint_moves[0][6] == 1                           # went to the search pose (configuration 1)
+    assert rob.joint_moves[1][6] == 0                           # close view: switched back to the taught one
+    assert set(seen) == {0}                                     # every straight move in the taught configuration
+    monkeypatch.setattr(config, "ALLOW_CONFIG_SWITCH", False)   # final demo: refuse instead
+    rob.joint_moves = []
+    with pytest.raises(RuntimeError, match="another configuration"):
+        ur.pick("table")
+    assert len(rob.joint_moves) == 1                            # only the search pose - stopped before switching
 
 
 def test_approach_below_grasp_rejected(tmp_path, monkeypatch):

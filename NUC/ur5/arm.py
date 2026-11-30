@@ -68,6 +68,26 @@ class UR5:
             raise RuntimeError(f"{kind} to {what} refused - check the pendant: protective stop, popup open, "
                                f"brakes not released, or pose out of reach")
 
+    def goto(self, T, q_taught, speed, what):
+        """Straight move to tool pose T in the arm configuration it was TAUGHT in. A straight move can never change
+        configuration (e.g. wrist 1 turned 180 deg), so if the arm is in another one now - say after the search
+        pose - it switches with a joint move to the solution closest to the taught joints. q_taught None = taught
+        before joints were stored: plain straight move."""
+        pose = to_pose(T)
+        if q_taught is not None:
+            q_want = list(self.c.getInverseKinematics(pose, list(q_taught)))  # nearest solution to the taught joints
+            q_here = list(self.c.getInverseKinematics(pose, list(self.r.getActualQ())))  # what moveL would end in
+            diff = (np.array(q_want) - np.array(q_here) + np.pi) % (2 * np.pi) - np.pi
+            if len(q_want) == len(q_here) and np.abs(diff).max() > 0.5:
+                if not config.ALLOW_CONFIG_SWITCH:
+                    raise RuntimeError(f"{what}: the arm is in another configuration (e.g. wrist turned) than when this "
+                                       f"was taught - not switching. Re-save the search pose (or re-teach) in the "
+                                       f"taught configuration")
+                self.log(f"   {what}: arm is in another configuration than taught - switching with a joint move")
+                self.move("moveJ", q_want, config.JSPEED, config.JACC, what)
+                return
+        self.move("moveL", pose, speed, config.ACC, what)
+
     def tcp(self):
         return to_T(self.r.getActualTCPPose())
 
@@ -202,20 +222,22 @@ class UR5:
                        (" The door must be closed." if oven else ""))
         T_bt = self.locate(tag_id)
         rel = lambda: (inv(T_bt) @ self.tcp()).tolist()
-        tag_view, tag_clear, path = rel(), None, []
+        joints = lambda: list(self.r.getActualQ())  # stored so runs use the same arm configuration as taught
+        tag_view, q_view, tag_clear, q_clear, path, path_q = rel(), joints(), None, None, [], []
         if oven:
             self.freedrive("CLEAR pose: move the arm out of the way of the opening door (the camera doesn't need to "
                            "see anything here). The door opens after this.")
-            tag_clear = rel()
+            tag_clear, q_clear = rel(), joints()
             Oven(oven).open(self.log)
         while self.freedrive(f"WAYPOINT {len(path) + 1} on the way in (e.g. the oven approach). "
                              f"Continue = save this point, Done = no more waypoints (doesn't save).") != "done":
             path.append(rel())
+            path_q.append(joints())
             self.log(f"   waypoint {len(path)} saved")
         self.freedrive("Pick/place APPROACH: straight above the crucible spot, gripper in its final orientation.")
         T_app = self.tcp()
         self.freedrive("GRASP pose: lower straight down onto the crucible spot.")
-        T_grasp = self.tcp()
+        T_grasp, q_grasp = self.tcp(), joints()
         height = T_app[2, 3] - T_grasp[2, 3]
         sideways = np.linalg.norm(T_app[:2, 3] - T_grasp[:2, 3]) * 1000
         if height < 0.005:
@@ -225,7 +247,8 @@ class UR5:
         targets = load("targets")
         targets[name] = {"tag": tag_id, "oven": oven, "base_tag": T_bt.tolist(),
                          "tag_view": tag_view, "tag_clear": tag_clear, "path": path,
-                         "approach_height": float(height), "tag_grasp": rel()}
+                         "approach_height": float(height), "tag_grasp": rel(),
+                         "q_view": q_view, "q_clear": q_clear, "path_q": path_q, "q_grasp": q_grasp}
         save("targets", targets)
         self.log(f"   {len(path)} waypoints, approach {height * 100:.1f} cm above the grasp pose")
         if oven:
@@ -253,7 +276,7 @@ class UR5:
         if not ok:
             raise RuntimeError(f"parked outside the window - {text}. Move the MiR and try again")
         self.log(f"   parking OK: {text}")
-        self.move("moveL", to_pose(T_bt @ np.array(t["tag_view"])), config.SPEED * 3, config.ACC, "close view")
+        self.goto(T_bt @ np.array(t["tag_view"]), t.get("q_view"), config.SPEED * 3, "close view")
         return self.locate(self.tag(t))                                 # fine, same view as when taught
 
     def _run(self, name, action, shift=(0, 0)):
@@ -264,7 +287,7 @@ class UR5:
         oven = Oven(t["oven"]) if t.get("oven") else None
         clear = T_bt @ np.array(t["tag_clear"]) if t.get("tag_clear") else None
         if clear is not None:
-            self.move("moveL", to_pose(clear), config.SPEED * 3, config.ACC, "clear pose")
+            self.goto(clear, t.get("q_clear"), config.SPEED * 3, "clear pose")
         if oven:
             oven.open(self.log)
         path = [T_bt @ np.array(P) for P in t.get("path", [])]
@@ -275,9 +298,10 @@ class UR5:
             grasp = grasp @ S
         pre = grasp.copy()
         pre[2, 3] += t.get("approach_height", config.APPROACH)  # straight above in the base frame: vertical gripper
-        for i, P in enumerate(path):
-            self.move("moveL", to_pose(P), config.SPEED * 3, config.ACC, f"waypoint {i + 1}")
-        self.move("moveL", to_pose(pre), config.SPEED * 2, config.ACC, "approach")
+        path_q = t.get("path_q") or [None] * len(path)
+        for i, (P, q) in enumerate(zip(path, path_q)):
+            self.goto(P, q, config.SPEED * 3, f"waypoint {i + 1}")
+        self.goto(pre, t.get("q_grasp"), config.SPEED * 2, "approach")  # above the grasp: same configuration
         self.move("moveL", to_pose(grasp), config.SPEED, config.ACC, "grasp pose")
         action(T_bt, grasp)
         self.move("moveL", to_pose(pre), config.SPEED, config.ACC, "back up")
@@ -304,6 +328,7 @@ class UR5:
             new = self.tcp()
             targets = load("targets")
             targets[name]["tag_grasp"] = (inv(T_bt) @ new).tolist()
+            targets[name]["q_grasp"] = list(self.r.getActualQ())
             save("targets", targets)
             moved = (new[:3, 3] - grasp[:3, 3]) * 1000
             self.log(f"   grasp pose of '{name}' saved, moved x {moved[0]:+.1f}  y {moved[1]:+.1f}  "
