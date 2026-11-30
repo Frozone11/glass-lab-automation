@@ -285,6 +285,7 @@ async function refresh() {
      <td><button class="act" ${s.job ? 'disabled' : ''} onclick="post('pick',{name:'${esc(t.name)}'})">Pick</button>
          <button class="act" ${s.job ? 'disabled' : ''} onclick="post('place',{name:'${esc(t.name)}'})">Place</button>
          <button class="act" ${s.job ? 'disabled' : ''} title="Is the MiR parked within the window? (arm goes to the search pose)" onclick="post('check',{name:'${esc(t.name)}'})">Check</button>
+         <button class="act" ${s.job ? 'disabled' : ''} title="Go to the grasp pose, jog to the exact spot, save it as the new grasp" onclick="post('touch_up',{name:'${esc(t.name)}'})">Touch up</button>
          <button class="act" ${s.job ? 'disabled' : ''} title="Delete" onclick="del('targets','${esc(t.name)}')">✕</button></td></tr>`
   ).join('') : '<tr><td class="mute">No targets yet - teach one above.</td></tr>';
   const m = s.mir;

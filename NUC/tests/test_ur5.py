@@ -226,6 +226,22 @@ def test_place_with_shift(setup):
     assert np.allclose(at, expected, atol=1e-6)
 
 
+def test_touch_up_saves_new_grasp_only(setup):
+    ur, rob, cam = setup
+    from ur5.arm import load
+    before = load("targets")["oven1"]
+    new_spot = GRASP @ to_T([0.003, -0.002, 0.001, 0, 0, 0])  # paper moved: 3 mm, -2 mm, 1 mm
+    ur.wait = lambda m: (setattr(rob, "T", new_spot) if "TOUCH UP" in m else None, "next")[1]
+    ur.touch_up("oven1")
+    after = load("targets")["oven1"]
+    assert np.allclose(np.array(cam.tag) @ np.array(after["tag_grasp"]), new_spot, atol=1e-9)
+    assert {k: v for k, v in after.items() if k != "tag_grasp"} == {k: v for k, v in before.items() if k != "tag_grasp"}
+    rob.moves.clear()
+    ur.wait = lambda m: "next"
+    ur.place("oven1")                                           # next place goes to the touched-up spot
+    assert np.allclose(rob.moves[5], new_spot, atol=1e-6)
+
+
 def test_approach_below_grasp_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
     monkeypatch.setattr("ur5.arm.time.sleep", lambda s: None)

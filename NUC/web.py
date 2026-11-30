@@ -146,9 +146,9 @@ def drive(ur, mission, jobs):
 def make_job(cam, action, d, jobs):
     """-> (job name, job) for a POST /api/<action>, or ValueError for bad input."""
     name = str(d.get("name", ""))
-    if action in ("save_pose", "teach", "pick", "place", "check", "demo_run") and not NAME.match(name):
+    if action in ("save_pose", "teach", "pick", "place", "check", "demo_run", "touch_up") and not NAME.match(name):
         raise ValueError("name: 1-30 letters, digits, - or _")
-    if action in ("pick", "place", "check") and name not in load("targets"):
+    if action in ("pick", "place", "check", "touch_up") and name not in load("targets"):
         raise ValueError(f"no target '{name}' - teach it first")
     if action == "intrinsics":
         return "camera calibration", lambda j: cam.calibrate(j.wait, j.say)
@@ -191,6 +191,9 @@ def make_job(cam, action, d, jobs):
         return "update", update
     if action == "search":
         return "go to search pose", robot_job(cam, lambda ur: ur.search())
+    if action == "touch_up":
+        return f"touch up {name}", robot_job(cam, lambda ur: (ur.touch_up(name), ur.go("home") if "home" in load("poses")
+                                                              else None))
     if action == "check":
         return f"check parking for {name}", robot_job(cam, lambda ur: check(ur, name))
     if action == "mir_go":

@@ -279,7 +279,7 @@ class UR5:
             self.move("moveL", to_pose(P), config.SPEED * 3, config.ACC, f"waypoint {i + 1}")
         self.move("moveL", to_pose(pre), config.SPEED * 2, config.ACC, "approach")
         self.move("moveL", to_pose(grasp), config.SPEED, config.ACC, "grasp pose")
-        action()
+        action(T_bt, grasp)
         self.move("moveL", to_pose(pre), config.SPEED, config.ACC, "back up")
         for i, P in reversed(list(enumerate(path))):
             self.move("moveL", to_pose(P), config.SPEED * 3, config.ACC, f"waypoint {i + 1}")
@@ -290,7 +290,22 @@ class UR5:
 
     def pick(self, name, shift=(0, 0)):
         self.gripper(close=False)
-        self._run(name, lambda: self.gripper(close=True), shift)
+        self._run(name, lambda T_bt, grasp: self.gripper(close=True), shift)
 
     def place(self, name, shift=(0, 0)):
-        self._run(name, lambda: self.gripper(close=False), shift)
+        self._run(name, lambda T_bt, grasp: self.gripper(close=False), shift)
+
+    def touch_up(self, name):
+        """Go to a target's grasp pose the normal way, let the user jog to the exact spot, save it as the new grasp.
+        Everything else of the target stays (search, close view, waypoints, approach height)."""
+        def adjust(T_bt, grasp):
+            self.freedrive("TOUCH UP: jog to the exact grasp pose (keep the gripper's orientation), then Continue to "
+                           "save it. The arm goes back up afterwards.")
+            new = self.tcp()
+            targets = load("targets")
+            targets[name]["tag_grasp"] = (inv(T_bt) @ new).tolist()
+            save("targets", targets)
+            moved = (new[:3, 3] - grasp[:3, 3]) * 1000
+            self.log(f"   grasp pose of '{name}' saved, moved x {moved[0]:+.1f}  y {moved[1]:+.1f}  "
+                     f"z {moved[2]:+.1f} mm")
+        self._run(name, adjust)
