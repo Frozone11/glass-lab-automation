@@ -41,7 +41,7 @@ on the same network. When a step needs you, the page shows what to do: move the 
    waypoints on the way in (e.g. the oven approach; Done when finished), approach straight above the spot, grasp.
    All of it is stored relative to the tag, so the oven can be moved: just park the MiR in front of it again.
 6. MiR: run a mission (station, made in the MiR web interface) with Go - the arm goes home first.
-   Check a target: is the MiR parked within the window (`PARK_TOL`, `PARK_YAW`)? If not, it says how far off.
+   Check a target: finds its tag from the search pose and shows how the MiR is parked compared with when it was taught.
 7. Pick / Place
 
 ## Demos

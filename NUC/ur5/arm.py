@@ -21,19 +21,18 @@ def save(name, data):
 
 
 def parking(T_taught, T_now):
-    """Compare where a tag is now with where it was when its target was taught (both in the arm's base frame).
-    Returns (ok, plain-language description as seen from the arm)."""
+    """Where a tag is now compared with where it was when its target was taught (both in the arm's base frame),
+    in plain language as seen from the arm. Information only: any parking where the tag is seen is tried."""
     d = T_now[:3, 3] - T_taught[:3, 3]
     out = T_taught[:2, 3] / np.linalg.norm(T_taught[:2, 3])         # horizontal direction from the arm to the tag
     further, left, up = d[:2] @ out, d[:2] @ np.array([-out[1], out[0]]), d[2]
     R = T_now[:3, :3] @ T_taught[:3, :3].T
     yaw = np.degrees(np.arctan2(R[1, 0], R[0, 0]))                  # turn about the vertical
-    ok = np.hypot(further, left) <= config.PARK_TOL and abs(up) <= config.PARK_TOL / 2 and abs(yaw) <= config.PARK_YAW
     text = (f"oven {abs(further) * 100:.0f} cm {'further away' if further > 0 else 'closer'}, "
             f"{abs(left) * 100:.0f} cm to the {'left' if left > 0 else 'right'}, "
             f"{abs(up) * 100:.0f} cm {'higher' if up > 0 else 'lower'}, turned {abs(yaw):.0f} deg "
             f"{'left' if yaw > 0 else 'right'} (seen from the arm, vs. when taught)")
-    return bool(ok), text
+    return text
 
 
 class UR5:
@@ -259,23 +258,22 @@ class UR5:
         return t["tag"] if "tag" in t else t["tags"][0]  # targets taught with the old multi-tag version
 
     def check_parking(self, name):
-        """From the search pose: is the MiR parked so this target is within the parking window? Returns (ok, text)."""
+        """From the search pose: find the target's tag and say how the MiR is parked compared with when it was
+        taught. Returns (tag pose in the base frame, text)."""
         t = load("targets")[name]
         if "q_search" in t and "search" not in load("poses"):  # taught before the general search pose existed
             self.move("moveJ", t["q_search"], config.JSPEED, config.JACC, "search pose")
         else:
             self.search()
         T_bt = self.locate(self.tag(t))
-        ok, text = parking(np.array(t["base_tag"]), T_bt)
-        return ok, T_bt, text
+        return T_bt, parking(np.array(t["base_tag"]), T_bt)
 
     def find(self, name):
-        """Search pose, parking check, then refine from the taught close view; returns the tag pose in the base frame."""
+        """Search pose, find the tag, then refine from the taught close view; returns the tag pose in the base frame.
+        Wherever the MiR parked: if the tag is seen, it tries (a pose out of reach stops the move)."""
         t = load("targets")[name]
-        ok, T_bt, text = self.check_parking(name)
-        if not ok:
-            raise RuntimeError(f"parked outside the window - {text}. Move the MiR and try again")
-        self.log(f"   parking OK: {text}")
+        T_bt, text = self.check_parking(name)
+        self.log(f"   tag found: {text}")
         self.goto(T_bt @ np.array(t["tag_view"]), t.get("q_view"), config.SPEED * 3, "close view")
         return self.locate(self.tag(t))                                 # fine, same view as when taught
 

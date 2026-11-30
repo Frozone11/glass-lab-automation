@@ -15,8 +15,6 @@ GRIP_TIME = 1.0                      # s to wait for the gripper to finish movin
 APPROACH = 0.10                 # m straight above the grasp pose to come down from / go back up to
 SPEED, ACC = 0.05, 0.2          # linear moves near the object (m/s, m/s^2) - slow until trusted
 JSPEED, JACC = 0.5, 0.5         # joint moves (rad/s, rad/s^2)
-PARK_TOL = 0.10                 # parking window: how far (m) the oven may be from where it was taught, seen from the arm
-PARK_YAW = 10                   # ... and how much it may be turned (deg). Outside: the arm won't go in
 
 # Oven ESP32s (same firmware as MVP2): name -> IP address and API key. Targets can be linked to an oven.
 OVENS = {"oven1": {"host": "192.168.12.50", "key": "oven_control"}}

@@ -187,7 +187,7 @@ def setup(tmp_path, monkeypatch):
 
 def test_pick_follows_moved_tag_through_waypoints(setup):
     ur, rob, cam = setup
-    M = yaw([0.05, -0.06, 0], 6)                           # MiR came back ~8 cm and 6 deg off: inside the window
+    M = yaw([0.05, -0.06, 0], 6)                           # MiR came back ~8 cm and 6 deg off
     cam.tag = M @ cam.tag
     rob.moves.clear()
     events = []
@@ -312,14 +312,10 @@ def test_refused_move_raises(setup):
 def test_parking_description():
     from ur5.arm import parking
     taught = to_T([0.6, 0.0, 0.1, 0, 0, 0])                # tag straight out along +x from the arm
-    ok, text = parking(taught, to_T([0.65, 0.03, 0.1, 0, 0, np.radians(4)]))
-    assert ok and "5 cm further away" in text and "3 cm to the left" in text and "turned 4 deg left" in text
-    ok, text = parking(taught, to_T([0.6, -0.12, 0.1, 0, 0, 0]))
-    assert not ok and "12 cm to the right" in text
-    ok, _ = parking(taught, to_T([0.6, 0, 0.1, 0, 0, np.radians(-15)]))
-    assert not ok                                          # turned too much
-    ok, _ = parking(taught, to_T([0.6, 0, 0.16, 0, 0, 0]))
-    assert not ok                                          # table 6 cm higher
+    text = parking(taught, to_T([0.65, 0.03, 0.1, 0, 0, np.radians(4)]))
+    assert "5 cm further away" in text and "3 cm to the left" in text and "turned 4 deg left" in text
+    assert "12 cm to the right" in parking(taught, to_T([0.6, -0.12, 0.1, 0, 0, 0]))
+    assert "6 cm higher" in parking(taught, to_T([0.6, 0, 0.16, 0, 0, 0]))
 
 
 def test_teach_needs_search_pose(tmp_path, monkeypatch):
@@ -330,11 +326,18 @@ def test_teach_needs_search_pose(tmp_path, monkeypatch):
         ur.teach("x", 0)
 
 
-def test_refuses_far_offset(setup):
+def test_far_parking_still_tried(setup):
+    """No parking window any more: if the tag is seen, the target follows it, however far off."""
     ur, rob, cam = setup
-    cam.tag = yaw([0.5, 0, 0], 0) @ cam.tag
-    with pytest.raises(RuntimeError, match="parked outside the window"):
-        ur.pick("oven1")
+    lines = []
+    ur.log = lines.append
+    M = yaw([0.25, -0.2, 0], 20)                           # 32 cm and 20 deg off
+    cam.tag = M @ cam.tag
+    rob.moves.clear()
+    ur.wait = lambda m: "next"
+    ur.pick("oven1")
+    assert np.allclose(rob.moves[5], M @ GRASP, atol=1e-6)
+    assert any("tag found" in line and "turned 20 deg" in line for line in lines)
 
 
 class FakeBoardCam:

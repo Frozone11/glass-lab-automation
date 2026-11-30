@@ -130,8 +130,8 @@ def update(j):
 
 
 def check(ur, name):
-    ok, _, text = ur.check_parking(name)
-    ur.log(("PARKING OK: " if ok else "PARKING NOT OK - move the MiR: ") + text)
+    _, text = ur.check_parking(name)
+    ur.log("tag found: " + text)
     ur.log("   arm stays at the search pose so you can watch the camera - Go home before driving the MiR")
 
 
@@ -195,7 +195,7 @@ def make_job(cam, action, d, jobs):
         return f"touch up {name}", robot_job(cam, lambda ur: (ur.touch_up(name), ur.go("home") if "home" in load("poses")
                                                               else None))
     if action == "check":
-        return f"check parking for {name}", robot_job(cam, lambda ur: check(ur, name))
+        return f"check {name}", robot_job(cam, lambda ur: check(ur, name))
     if action == "mir_go":
         mission = str(d.get("mission", ""))
         if not mission:

@@ -142,8 +142,8 @@
         <select id="t-oven" title="oven whose door opens after the close view"><option value="">no oven</option></select>
         <button class="act" onclick="post('teach',{name:val('t-name'),tag:+val('t-tag'),oven:$('t-oven').value})">Teach</button>
       </div>
-      <div class="mute">Park the MiR so the tag is in view from the general search pose. <b>Check</b> says whether
-        it's parked within the window (Pick/Place refuse otherwise). Teach starts at the search pose, then asks for: close
+      <div class="mute">Park the MiR so the tag is in view from the general search pose. <b>Check</b> shows how it's
+        parked compared with when the target was taught. Teach starts at the search pose, then asks for: close
         view, (oven: clear pose, door opens), waypoints in (Done when finished), approach above the spot, grasp.</div>
       <table id="targets"></table>
     </div>
@@ -284,7 +284,7 @@ async function refresh() {
     `<tr><td><b>${esc(t.name)}</b> <span class="mute">tag ${t.tag}${t.oven ? ' · ' + esc(t.oven) : ''}</span></td>
      <td><button class="act" ${s.job ? 'disabled' : ''} onclick="post('pick',{name:'${esc(t.name)}'})">Pick</button>
          <button class="act" ${s.job ? 'disabled' : ''} onclick="post('place',{name:'${esc(t.name)}'})">Place</button>
-         <button class="act" ${s.job ? 'disabled' : ''} title="Is the MiR parked within the window? (arm goes to the search pose)" onclick="post('check',{name:'${esc(t.name)}'})">Check</button>
+         <button class="act" ${s.job ? 'disabled' : ''} title="Find the tag from the search pose and show how the MiR is parked compared with when it was taught" onclick="post('check',{name:'${esc(t.name)}'})">Check</button>
          <button class="act" ${s.job ? 'disabled' : ''} title="Go to the grasp pose, jog to the exact spot, save it as the new grasp" onclick="post('touch_up',{name:'${esc(t.name)}'})">Touch up</button>
          <button class="act" ${s.job ? 'disabled' : ''} title="Delete" onclick="del('targets','${esc(t.name)}')">✕</button></td></tr>`
   ).join('') : '<tr><td class="mute">No targets yet - teach one above.</td></tr>';
