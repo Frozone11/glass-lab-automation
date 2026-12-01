@@ -90,21 +90,25 @@ def test_hand_eye():
 
 
 # ---------- arm, with a fake robot + camera ----------
+def fake_q(T, branch):
+    """Fake joints: base, -, elbow, -, wrist 2 (sign = wrist flip), - ; then the TCP pose so a joint move restores it."""
+    return [0.1, -1.2, 1.4, -1.6, -1.5 if branch else 1.5, 0.0] + to_pose(T)
+
+
 class FakeRobot:
-    """Stands in for the ur_rtde control/receive/io interfaces. 'Joints' are the TCP pose plus a 7th value for the
-    arm configuration (0 or 1, like wrist 1 turned 180 deg): a straight move keeps it, a joint move sets it."""
+    """Stands in for the ur_rtde control/receive/io interfaces. A straight move keeps the arm configuration
+    (branch 0 or 1, like the wrist flipped), a joint move sets it."""
     def __init__(self):
         self.T = to_T([0.3, 0, 0.4, np.pi, 0, 0])
         self.branch = 0
         self.moves, self.do, self.joint_moves = [], {}, []
 
     def getActualTCPPose(self): return to_pose(self.T)
-    def getActualQ(self): return to_pose(self.T) + [self.branch]
-    def getInverseKinematics(self, pose, qnear): return list(pose) + [qnear[6] if len(qnear) > 6 else 0]
+    def getActualQ(self): return fake_q(self.T, self.branch)
 
     def moveJ(self, q, *a):
-        self.T = to_T(q[:6])
-        self.branch = q[6] if len(q) > 6 else self.branch
+        self.T = to_T(q[6:12]) if len(q) > 6 else to_T(q)
+        self.branch = int(q[4] < 0) if len(q) > 6 else self.branch
         self.joint_moves.append(list(q))
         return True
     def moveL(self, p, *a): self.T = to_T(p); self.moves.append(self.T.copy()); return True
@@ -147,7 +151,7 @@ GRASP = to_T([0.8, 0.15, 0.04, np.pi, 0, 0])
 
 def save_search():
     from ur5.arm import save
-    save("poses", {"search": to_pose(SEARCH)})  # fake robot: "joints" are just the TCP pose
+    save("poses", {"search": fake_q(SEARCH, 0)})
 
 
 def teach_user(rob, steps):
@@ -258,7 +262,7 @@ def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "GRIP_TIME", 0)
     monkeypatch.setattr("ur5.arm.time.sleep", lambda s: None)
     from ur5.arm import save
-    save("poses", {"search": to_pose(SEARCH) + [1]})            # general search pose: configuration 1
+    save("poses", {"search": fake_q(SEARCH, 1)})                 # general search pose: wrist flipped
     rob = FakeRobot()
     X = to_T([0.0, 0.06, 0.03, 0, 0, 0])
     cam = FakeCam(rob, X, yaw([0.5, 0.1, 0.0], 0))
@@ -279,8 +283,8 @@ def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
     real_moveL = rob.moveL
     rob.moveL = lambda p, *a: (seen.append(rob.branch), real_moveL(p, *a))[1]
     ur.pick("table")
-    assert rob.joint_moves[0][6] == 1                           # went to the search pose (configuration 1)
-    assert rob.joint_moves[1][6] == 0                           # close view: switched back to the taught one
+    assert rob.joint_moves[0][4] < 0                            # went to the search pose (wrist flipped)
+    assert rob.joint_moves[1][4] > 0                            # close view: joint move to the taught joints first
     assert set(seen) == {0}                                     # every straight move in the taught configuration
     monkeypatch.setattr(config, "ALLOW_CONFIG_SWITCH", False)   # final demo: refuse instead
     rob.joint_moves = []

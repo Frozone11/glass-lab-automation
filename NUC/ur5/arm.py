@@ -20,6 +20,16 @@ def save(name, data):
     (config.DATA / f"{name}.json").write_text(json.dumps(data, indent=1))
 
 
+def same_config(q, q_taught):
+    """Is joint position q in the same UR arm configuration as q_taught? Read from the joints, no kinematics needed:
+    elbow up/down = sign of sin(elbow), wrist flip = sign of sin(wrist 2), shoulder = base within 90 deg. Taught paths
+    never cross these (they are the singularities), so the signs stay put along them."""
+    q, qt = np.asarray(q, float), np.asarray(q_taught, float)
+    base = abs((q[0] - qt[0] + np.pi) % (2 * np.pi) - np.pi)
+    return bool(np.sign(np.sin(q[2])) == np.sign(np.sin(qt[2])) and np.sign(np.sin(q[4])) == np.sign(np.sin(qt[4]))
+                and base < np.pi / 2)
+
+
 def parking(T_taught, T_now):
     """Where a tag is now compared with where it was when its target was taught (both in the arm's base frame),
     in plain language as seen from the arm. Information only: any parking where the tag is seen is tried."""
@@ -68,24 +78,18 @@ class UR5:
                                f"brakes not released, or pose out of reach")
 
     def goto(self, T, q_taught, speed, what):
-        """Straight move to tool pose T in the arm configuration it was TAUGHT in. A straight move can never change
-        configuration (e.g. wrist 1 turned 180 deg), so if the arm is in another one now - say after the search
-        pose - it switches with a joint move to the solution closest to the taught joints. q_taught None = taught
-        before joints were stored: plain straight move."""
-        pose = to_pose(T)
-        if q_taught is not None:
-            q_want = list(self.c.getInverseKinematics(pose, list(q_taught)))  # nearest solution to the taught joints
-            q_here = list(self.c.getInverseKinematics(pose, list(self.r.getActualQ())))  # what moveL would end in
-            diff = (np.array(q_want) - np.array(q_here) + np.pi) % (2 * np.pi) - np.pi
-            if len(q_want) == len(q_here) and np.abs(diff).max() > 0.5:
-                if not config.ALLOW_CONFIG_SWITCH:
-                    raise RuntimeError(f"{what}: the arm is in another configuration (e.g. wrist turned) than when this "
-                                       f"was taught - not switching. Re-save the search pose (or re-teach) in the "
-                                       f"taught configuration")
-                self.log(f"   {what}: arm is in another configuration than taught - switching with a joint move")
-                self.move("moveJ", q_want, config.JSPEED, config.JACC, what)
-                return
-        self.move("moveL", pose, speed, config.ACC, what)
+        """Straight move to tool pose T, in the arm configuration it was TAUGHT in. A straight move can never change
+        configuration, so if the arm is in another one (e.g. the wrist flipped after the search pose), it first
+        joint-moves to the taught joints themselves - exactly how it was taught - and then makes the straight
+        correction to T. q_taught None = taught before joints were stored: plain straight move."""
+        if q_taught is not None and not same_config(self.r.getActualQ(), q_taught):
+            if not config.ALLOW_CONFIG_SWITCH:
+                raise RuntimeError(f"{what}: the arm is in another configuration (e.g. wrist flipped) than when this "
+                                   f"was taught - not switching. Re-save the search pose (or re-teach) in the "
+                                   f"taught configuration")
+            self.log(f"   {what}: arm is in another configuration than taught - joint move to the taught joints first")
+            self.move("moveJ", q_taught, config.JSPEED, config.JACC, f"{what} (taught joints)")
+        self.move("moveL", to_pose(T), speed, config.ACC, what)
 
     def tcp(self):
         return to_T(self.r.getActualTCPPose())
