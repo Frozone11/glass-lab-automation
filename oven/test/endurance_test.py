@@ -5,9 +5,9 @@ Writes one CSV row per stroke, so the result can go straight into the report.
 Only the Python standard library is used.
 
 Usage (from the repo root, on the MiR network):
-    uv run oven/tests/endurance_test.py                      # 50 cycles, no manual check
-    uv run oven/tests/endurance_test.py --check              # operator confirms each end position
-    uv run oven/tests/endurance_test.py --cycles 5 --host 192.168.12.50 --key oven_control
+    uv run oven/test/endurance_test.py                      # 50 cycles, no manual check
+    uv run oven/test/endurance_test.py --check              # operator confirms each end position
+    uv run oven/test/endurance_test.py --cycles 5 --host 192.168.12.50 --key oven_control
 
 A stroke fails if the controller does not report the target state within the timeout,
 if any request fails, or (with --check) if the operator answers "n".
@@ -60,15 +60,17 @@ def main():
     # Door moves are relative (fixed step count), so the start position must be known.
     if get(a.host, a.key, "/door/status").lower() != "closed":
         print("The controller does not report 'closed'.")
-        print("Move the door by hand to the FULLY OPEN position. The script then sends a forced close.")
-        input("Press Enter when the door is fully open... ")
-        get(a.host, a.key, "/door/close", force="1")
-        deadline = time.monotonic() + a.timeout
-        while get(a.host, a.key, "/door/status").lower() == "moving" and time.monotonic() < deadline:
-            time.sleep(0.2)
-        state = get(a.host, a.key, "/door/status").lower()
-        if state != "closed":
-            raise SystemExit(f"Could not reach a closed start state (state: {state})")
+        print("Move the door by hand to the FULLY CLOSED position. The script then sends a forced open and a close,")
+        print("so the controller and the door agree on the position.")
+        input("Press Enter when the door is fully closed... ")
+        for action, target, params in (("open", "open", {"force": "1"}), ("close", "closed", {})):
+            get(a.host, a.key, f"/door/{action}", **params)
+            deadline = time.monotonic() + a.timeout
+            while get(a.host, a.key, "/door/status").lower() == "moving" and time.monotonic() < deadline:
+                time.sleep(0.2)
+            state = get(a.host, a.key, "/door/status").lower()
+            if state != target:
+                raise SystemExit(f"Could not reach a closed start state ({action}: state {state})")
     input("Door is closed. Press Enter to start the test... ")
 
     failures = 0
