@@ -281,7 +281,7 @@ class UR5:
         self.goto(T_bt @ np.array(t["tag_view"]), t.get("q_view"), config.SPEED * 3, "close view")
         return self.locate(self.tag(t))                                 # fine, same view as when taught
 
-    def _run(self, name, action, shift=(0, 0)):
+    def _run(self, name, action, shift=(0, 0), down=True):
         """close view -> (clear pose, open door) -> waypoints -> approach -> straight down -> action ->
         straight up -> waypoints backwards -> (clear pose, close door). The caller then goes home/idle."""
         t = load("targets")[name]
@@ -304,7 +304,8 @@ class UR5:
         for i, (P, q) in enumerate(zip(path, path_q)):
             self.goto(P, q, config.SPEED * 3, f"waypoint {i + 1}")
         self.goto(pre, t.get("q_grasp"), config.SPEED * 2, "approach")  # above the grasp: same configuration
-        self.move("moveL", to_pose(grasp), config.SPEED, config.ACC, "grasp pose")
+        if down:  # touch-up stops at the approach: the user jogs the last bit
+            self.move("moveL", to_pose(grasp), config.SPEED, config.ACC, "grasp pose")
         action(T_bt, grasp)
         self.move("moveL", to_pose(pre), config.SPEED, config.ACC, "back up")
         for i, P in reversed(list(enumerate(path))):
@@ -322,10 +323,11 @@ class UR5:
         self._run(name, lambda T_bt, grasp: self.gripper(close=False), shift)
 
     def touch_up(self, name):
-        """Go to a target's grasp pose the normal way, let the user jog to the exact spot, save it as the new grasp.
+        """Go to a target's approach pose the normal way, let the user jog down to the exact spot, save it as the new grasp.
         Everything else of the target stays (search, close view, waypoints, approach height)."""
         def adjust(T_bt, grasp):
-            self.freedrive("TOUCH UP: jog to the exact grasp pose (keep the gripper's orientation), then Continue to "
+            self.freedrive("TOUCH UP: the arm is at the approach pose - jog down to the exact grasp pose (keep the "
+                           "gripper's orientation), then Continue to "
                            "save it. The arm goes back up afterwards.")
             new = self.tcp()
             targets = load("targets")
@@ -335,4 +337,4 @@ class UR5:
             moved = (new[:3, 3] - grasp[:3, 3]) * 1000
             self.log(f"   grasp pose of '{name}' saved, moved x {moved[0]:+.1f}  y {moved[1]:+.1f}  "
                      f"z {moved[2]:+.1f} mm")
-        self._run(name, adjust)
+        self._run(name, adjust, down=False)

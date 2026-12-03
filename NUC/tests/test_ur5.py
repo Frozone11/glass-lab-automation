@@ -243,8 +243,10 @@ def test_touch_up_saves_new_grasp_only(setup):
     from ur5.arm import load
     before = load("targets")["oven1"]
     new_spot = GRASP @ to_T([0.003, -0.002, 0.001, 0, 0, 0])  # paper moved: 3 mm, -2 mm, 1 mm
-    ur.wait = lambda m: (setattr(rob, "T", new_spot) if "TOUCH UP" in m else None, "next")[1]
+    at_prompt = []
+    ur.wait = lambda m: (at_prompt.append(rob.T.copy()), setattr(rob, "T", new_spot)) and "next" if "TOUCH UP" in m else "next"
     ur.touch_up("oven1")
+    assert np.isclose(at_prompt[0][2, 3] - GRASP[2, 3], before["approach_height"])  # stopped at the approach, not pressed onto the spot
     after = load("targets")["oven1"]
     assert np.allclose(np.array(cam.tag) @ np.array(after["tag_grasp"]), new_spot, atol=1e-9)
     same = lambda d: {k: v for k, v in d.items() if k not in ("tag_grasp", "q_grasp")}  # touch-up changes only these
