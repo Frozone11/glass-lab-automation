@@ -1,0 +1,51 @@
+
+SA-FRB7B-B326120712130.pdf: 600.3 dpi, rotation -0.00 deg, skew +0.101 deg, registration check 0.047 mm, unmatched blue blobs 2
+  tgt   err_x   err_y  |err| ring_chk result
+    C  -0.158  -0.081  0.178      n/a PASS
+    1  +0.865  +0.531  1.015      n/a PASS
+    2  +0.743  +0.844  1.125    0.051 PASS
+    3  +0.817  +0.151  0.831      n/a PASS
+    4  +0.422  -0.256  0.494      n/a PASS
+    5  +0.912  -0.405  0.998    0.156 PASS
+    6  +0.336  -1.326  1.368    0.094 PASS
+    7  +1.008  -0.559  1.152    0.136 PASS
+    8  +1.506  -0.500  1.587    0.071 FAIL
+    9  +1.230  -0.145  1.239    0.028 PASS
+   10  +0.906  -0.366  0.977    0.121 PASS
+  sheet (targets 1-10): n=10  mean |e|=1.078  max |e|=1.587 mm  bias=(+0.874, -0.203) mm  spread(std x,y)=(0.343, 0.606) mm  max |e - bias|=1.246 mm  within tol 1.427: 9/10  within tol-margin 1.427: 9/10  FAIL
+
+SA-FRB7B-B326120712140.pdf: 600.5 dpi, rotation +0.06 deg, skew +0.104 deg, registration check 0.067 mm, unmatched blue blobs 0
+  tgt   err_x   err_y  |err| ring_chk result
+    C  +0.174  +0.072  0.188      n/a PASS
+    1  +0.395  +1.353  1.409    0.022 PASS
+    2  +0.682  +1.217  1.395    0.054 PASS
+    3  +1.046  +1.198  1.590    0.054 FAIL
+    4  +0.600  +1.338  1.466    0.054 FAIL
+    5  +1.005  +0.737  1.246    0.054 PASS
+    6  +0.692  +0.831  1.082    0.094 PASS
+    7  +0.765  +0.242  0.802      n/a PASS
+    8  +1.074  +0.849  1.369    0.071 PASS
+    9  +1.262  +1.175  1.725    0.014 FAIL
+   10  +1.690  +1.449  2.226    0.014 FAIL
+  sheet (targets 1-10): n=10  mean |e|=1.431  max |e|=2.226 mm  bias=(+0.921, +1.039) mm  spread(std x,y)=(0.375, 0.371) mm  max |e - bias|=0.872 mm  within tol 1.427: 6/10  within tol-margin 1.427: 6/10  FAIL
+
+SA-FRB7B-B326120712141.pdf: 600.4 dpi, rotation -0.03 deg, skew +0.107 deg, registration check 0.033 mm, unmatched blue blobs 0
+  tgt   err_x   err_y  |err| ring_chk result
+    C  +0.627  +0.290  0.690      n/a PASS
+    1  +1.351  +0.538  1.454    0.064 FAIL
+    2  +1.214  +0.502  1.314    0.045 PASS
+    3  +1.235  +0.554  1.354    0.117 PASS
+    4  +1.120  +0.731  1.337    0.094 PASS
+    5  +1.852  +0.743  1.996    0.082 FAIL
+    6  +1.071  +0.387  1.139    0.082 PASS
+    7  +1.079  +0.615  1.242    0.051 PASS
+    8  +1.133  +0.422  1.210    0.054 PASS
+    9  +2.177  +0.275  2.194    0.014 FAIL
+   10  +1.647  +0.601  1.753    0.014 FAIL
+  sheet (targets 1-10): n=10  mean |e|=1.499  max |e|=2.194 mm  bias=(+1.388, +0.537) mm  spread(std x,y)=(0.379, 0.148) mm  max |e - bias|=0.831 mm  within tol 1.427: 6/10  within tol-margin 1.427: 6/10  FAIL
+
+All sheets:
+  all (targets 1-10): n=30  mean |e|=1.336  max |e|=2.226 mm  bias=(+1.061, +0.458) mm  spread(std x,y)=(0.425, 0.658) mm  max |e - bias|=1.925 mm  within tol 1.427: 21/30  within tol-margin 1.427: 21/30  FAIL
+
+CSV written: results.csv
+Plot written: ./accuracy_plot.png
