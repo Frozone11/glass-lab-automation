@@ -38,6 +38,7 @@ class Oven:
         "temp_down":   "/temp/down",    # ?steps=N -> "temp down"
         "stop":        "/stop",         # -> "stopping"
         "nano_status": "/status",       # last Nano reply: idle/pending/moving/done/error/busy/stopping/timeout
+        "temp_status": "/temp/status",  # -> current oven temperature as text
     }
 
     def __init__(self, host, key, log=print, dry=False,
@@ -75,8 +76,9 @@ class Oven:
 
     def status(self):
         if self.dry:
-            return {"door": self.sim_door, "nano": "dry-run"}
-        return {"door": self.door_state(), "nano": self._get("nano_status")}
+            return {"door": self.sim_door, "nano": "dry-run", "temp": "dry-run"}
+        return {"door": self.door_state(), "nano": self._get("nano_status"),
+                "temp": self._get("temp_status")}
 
     def open_door(self):
         self._move_door("open", "open")

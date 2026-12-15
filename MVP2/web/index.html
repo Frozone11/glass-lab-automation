@@ -312,6 +312,7 @@ pre.log {
   <div class="readouts" aria-live="polite">
     <div class="readout" id="ro-door"><span>Oven door</span><b>–</b></div>
     <div class="readout" id="ro-nano"><span>Door stepper</span><b>–</b></div>
+    <div class="readout" id="ro-temp"><span>Oven temp</span><b>–</b></div>
     <div class="readout" id="ro-ur5"><span>UR5</span><b>–</b></div>
     <div class="readout" id="ro-safety"><span>UR5 safety</span><b>–</b></div>
     <div class="readout" id="ro-prog"><span>UR5 program</span><b>–</b><small></small></div>
@@ -543,7 +544,7 @@ function setReadout(id, value, sub, title) {
   const el = $("#" + id);
   const v = (value || "–").toString();
   const low = v.toLowerCase();
-  el.dataset.tone = TONE_BAD.test(low) ? "bad" : TONE_OK.has(low) ? "ok" : v === "–" ? "" : id === "ro-prog" ? "" : "warn";
+  el.dataset.tone = TONE_BAD.test(low) ? "bad" : TONE_OK.has(low) ? "ok" : v === "–" ? "" : (id === "ro-prog" || id === "ro-temp") ? "" : "warn";
   if (id === "ro-prog" && low === "playing") el.dataset.tone = "warn";
   el.querySelector("b").textContent = v;
   if (sub !== undefined) el.querySelector("small").textContent = sub;
@@ -551,9 +552,9 @@ function setReadout(id, value, sub, title) {
 }
 function renderHardware(hw) {
   const o = hw.oven, u = hw.ur5;
-  if (!o) { setReadout("ro-door", "–"); setReadout("ro-nano", "–"); }
-  else if (o.error) { setReadout("ro-door", "offline", undefined, o.error); setReadout("ro-nano", "offline", undefined, o.error); }
-  else { setReadout("ro-door", o.door); setReadout("ro-nano", o.nano); }
+  if (!o) ["ro-door", "ro-nano", "ro-temp"].forEach((id) => setReadout(id, "–"));
+  else if (o.error) ["ro-door", "ro-nano", "ro-temp"].forEach((id) => setReadout(id, "offline", undefined, o.error));
+  else { setReadout("ro-door", o.door); setReadout("ro-nano", o.nano); setReadout("ro-temp", o.temp); }
   if (!u) { setReadout("ro-ur5", "–"); setReadout("ro-safety", "–"); setReadout("ro-prog", "–", ""); }
   else if (u.error) {
     ["ro-ur5", "ro-safety"].forEach((id) => setReadout(id, "offline", undefined, u.error));

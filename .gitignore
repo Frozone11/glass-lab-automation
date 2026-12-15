@@ -4,3 +4,6 @@ __pycache__/
 .env
 .vscode/
 .idea/
+
+MVP2/logs/*
+!MVP2/logs/.gitkeep
