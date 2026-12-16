@@ -6,4 +6,6 @@ __pycache__/
 .idea/
 
 MVP2/logs/*
+MVP2/recipes/*
+!MVP2/recipes/.gitkeep
 !MVP2/logs/.gitkeep
