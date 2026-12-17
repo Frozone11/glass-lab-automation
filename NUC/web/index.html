@@ -327,12 +327,12 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
   <div class="brand"><b>GlassLab MVP3</b><span id="conn">Connecting…</span></div>
   <div class="readouts" aria-live="polite">
     <div class="readout" id="ro-mir"><span>MiR</span><b>–</b><small></small></div>
-    <div class="readout" id="ro-oven"><span>Oven door</span><b>–</b></div>
+    <span id="ro-ovens" style="display:contents"></span>
     <div class="readout" id="ro-ur5"><span>UR5</span><b>–</b></div>
     <div class="readout" id="ro-safety"><span>UR5 safety</span><b>–</b></div>
     <div class="readout" id="ro-cam"><span>Camera</span><b>–</b><small></small></div>
   </div>
-  <button class="estop" id="stop" title="Stop the MiR, the arm and the oven door (Esc)">STOP<small>Esc</small></button>
+  <button class="estop" id="stop" title="Stop the MiR, the arm and the oven doors (Esc)">STOP<small>Esc</small></button>
 </header>
 
 <div class="job" id="job" data-state="idle">
@@ -430,11 +430,8 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
         </div>
       </div>
       <div class="group">
-        <h2>Oven door</h2>
-        <div class="btns">
-          <button class="man" data-line="door open">Open door</button>
-          <button class="man" data-line="door close">Close door</button>
-        </div>
+        <h2>Oven doors</h2>
+        <table class="items" id="man-ovens"></table>
         <p class="hint">Make sure the arm is out of the oven before closing the door.</p>
       </div>
       <div class="group wide">
@@ -447,7 +444,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
           <input type="text" id="man-line" placeholder="pick slot1" spellcheck="false" autocomplete="off" aria-label="Command">
           <button class="man primary" type="submit">Send command</button>
         </form>
-        <p class="hint">Any recipe command works here: mir go to oven1, pick oven1, place slot2, home, door open, wait 10s, say note.</p>
+        <p class="hint">Any recipe command works here: mir go to oven1, pick oven1, place slot2, home, door oven2 open, wait 10s, say note.</p>
       </div>
     </div>
   </section>
@@ -488,7 +485,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
             <option value="slot">Slot on the MiR (no tag)</option>
           </select>
           <label class="inline" id="t-tag-box">Tag <input type="number" id="t-tag" min="0" max="49" value="1"></label>
-          <label class="inline" id="t-door-box"><input type="checkbox" id="t-door"> Door control (the oven in config.py)</label>
+          <label class="inline" id="t-door-box">Door control <select id="t-oven"></select></label>
           <button class="man primary" id="t-teach">Teach</button>
         </div>
         <p class="hint" id="t-hint"></p>
@@ -543,7 +540,7 @@ const PALETTE = ["mir", "pick", "place", "home", "gripper", "door", "wait", "pau
 
 let recipes = [];
 let logSeq = 0;
-let last = { busy: false, job: null, targets: [], poses: [], hardware: { missions: [] } };
+let last = { busy: false, job: null, targets: [], poses: [], ovens: [], hardware: { missions: [] } };
 let runSelected = null, runDetail = null, seqKey = "";
 
 // ---------- helpers ----------
@@ -624,7 +621,7 @@ document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("
 
 // ---------- STOP and prompts ----------
 async function stopAll() {
-  try { await api("POST", "stop"); notice("Stop sent to the MiR, the arm and the oven door."); }
+  try { await api("POST", "stop"); notice("Stop sent to the MiR, the arm and the oven doors."); }
   catch (e) { notice("Could not reach the NUC: " + e.message, true); }
 }
 $("#stop").addEventListener("click", stopAll);
@@ -645,13 +642,22 @@ function setReadout(id, value, sub, title) {
   el.title = title || "";
 }
 function renderHardware(s) {
-  const hw = s.hardware, m = hw.mir, o = hw.oven, u = hw.ur5;
+  const hw = s.hardware, m = hw.mir, u = hw.ur5;
   if (!m) setReadout("ro-mir", "–", "");
   else if (m.error) setReadout("ro-mir", "offline", "", m.error);
   else setReadout("ro-mir", (m.state || "?").toLowerCase(), (m.battery != null ? Math.round(m.battery) + "%" : "") + (m.mission ? " · " + m.mission : ""));
-  if (!o) setReadout("ro-oven", "–");
-  else if (o.error) setReadout("ro-oven", "offline", undefined, o.error);
-  else setReadout("ro-oven", o);
+  const box = $("#ro-ovens");
+  if (box.dataset.key !== s.ovens.join()) {      // one readout per oven in config.OVENS
+    box.dataset.key = s.ovens.join();
+    box.textContent = "";
+    for (const name of s.ovens) box.append(h("div", { class: "readout", id: "ro-oven-" + name }, h("span", {}, name + " door"), h("b", {}, "–")));
+  }
+  for (const name of s.ovens) {
+    const o = (hw.ovens || {})[name];
+    if (!o) setReadout("ro-oven-" + name, "–");
+    else if (o.error) setReadout("ro-oven-" + name, "offline", undefined, o.error);
+    else setReadout("ro-oven-" + name, o);
+  }
   if (!u) { setReadout("ro-ur5", "–"); setReadout("ro-safety", "–"); }
   else if (u.error) { setReadout("ro-ur5", "offline", undefined, u.error); setReadout("ro-safety", "offline", undefined, u.error); }
   else { setReadout("ro-ur5", u.mode); setReadout("ro-safety", u.safety); }
@@ -801,7 +807,7 @@ const targetNames = () => last.targets.map((t) => t.name);
 function defaults(cmd) {
   return {
     mir: { a: last.hardware.missions[0] || "" }, pick: { a: targetNames()[0] || "" }, place: { a: targetNames()[0] || "" },
-    gripper: { a: "open" }, door: { a: "open" }, wait: { a: 30, b: "s" },
+    gripper: { a: "open" }, door: { a: last.ovens[0] || "", b: "open" }, wait: { a: 30, b: "s" },
     pause: { a: "" }, say: { a: "" }, comment: { a: "" }, raw: { a: "" }, home: {}, status: {},
   }[cmd] || {};
 }
@@ -814,7 +820,8 @@ function lineToRow(line) {
   const lw = w.map((x) => x.toLowerCase());
   if (c === "mir" && rest) return { cmd: "mir", a: rest };
   if ((c === "pick" || c === "place") && w.length === 2) return { cmd: c, a: w[1] };
-  if ((c === "gripper" || c === "door") && w.length === 2 && ["open", "close"].includes(lw[1])) return { cmd: c, a: lw[1] };
+  if (c === "gripper" && w.length === 2 && ["open", "close"].includes(lw[1])) return { cmd: c, a: lw[1] };
+  if (c === "door" && w.length === 3 && ["open", "close"].includes(lw[2])) return { cmd: c, a: lw[1], b: lw[2] };
   if (c === "wait" && w.length === 2) {
     const m = lw[1].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/);
     if (m) return { cmd: "wait", a: +m[1], b: m[2] === "min" ? "m" : m[2] || "s" };
@@ -825,7 +832,8 @@ function lineToRow(line) {
 }
 function rowToLine(r) {
   switch (r.cmd) {
-    case "mir": case "pick": case "place": case "gripper": case "door": return `${r.cmd} ${r.a}`;
+    case "mir": case "pick": case "place": case "gripper": return `${r.cmd} ${r.a}`;
+    case "door": return `door ${r.a} ${r.b}`;
     case "wait": return `wait ${r.a}${r.b}`;
     case "pause": case "say": return `${r.cmd} ${r.a || ""}`.trim();
     case "comment": return r.a ? `# ${r.a}` : "";
@@ -854,7 +862,8 @@ function argWidgets(r) {
   switch (r.cmd) {
     case "mir": return [selectEl(choices(last.hardware.missions, r.a), r.a, set("a"))];
     case "pick": case "place": return [selectEl(choices(targetNames(), r.a), r.a, set("a"))];
-    case "gripper": case "door": return [selectEl({ open: "Open", close: "Close" }, r.a, set("a"))];
+    case "gripper": return [selectEl({ open: "Open", close: "Close" }, r.a, set("a"))];
+    case "door": return [selectEl(choices(last.ovens, r.a), r.a, set("a")), selectEl({ open: "Open", close: "Close" }, r.b, set("b"))];
     case "wait": return [h("input", { type: "number", min: 0, step: "any", value: r.a, oninput: set("a", true), "aria-label": "Duration" }),
       selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.b, set("b"))];
     case "pause": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Message shown to the operator" })];
@@ -1047,7 +1056,7 @@ teachForm();
 $("#t-teach").addEventListener("click", () => {
   const slot = $("#t-kind").value === "slot";
   post("setup", { action: "teach", name: $("#t-name").value.trim(), tag: slot ? null : Number($("#t-tag").value),
-                  door: !slot && $("#t-door").checked });
+                  oven: slot ? null : $("#t-oven").value || null });
 });
 function del(kind, name) {
   if (confirm(`Delete ${kind.slice(0, -1)} "${name}"?`)) post("delete", { kind, name });
@@ -1055,7 +1064,13 @@ function del(kind, name) {
 let setupKey = "";
 function renderSetup(s) {
   fillSelect($("#man-mission"), s.hardware.missions, "no missions (MiR not reachable?)");
-  const key = JSON.stringify([s.targets, s.poses, s.intrinsics, s.handeye, s.busy]);
+  const ovenKey = s.ovens.join();
+  if ($("#t-oven").dataset.key !== ovenKey) {
+    $("#t-oven").dataset.key = ovenKey;
+    $("#t-oven").textContent = "";
+    $("#t-oven").append(h("option", { value: "" }, "none (door always open)"), ...s.ovens.map((o) => h("option", { value: o }, o)));
+  }
+  const key = JSON.stringify([s.targets, s.poses, s.intrinsics, s.handeye, s.busy, s.ovens]);
   if (key === setupKey) return;
   setupKey = key;
   const ok = (good, text) => h("span", { class: good ? "ok-text" : "bad-text" }, text);
@@ -1069,7 +1084,13 @@ function renderSetup(s) {
   for (const p of s.poses) poses.append(h("tr", {}, h("td", {}, h("b", {}, p)),
     h("td", {}, h("button", { class: "man", disabled: s.busy, title: `Joint move to ${p}`, onclick: () => post("setup", { action: "go", name: p }) }, "Go"), " ",
                 h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("poses", p) }, "✕"))));
-  const desc = (t) => t.tag == null ? "slot on the MiR" : `station, tag ${t.tag}${t.door ? ", door control" : ""}`;
+  const desc = (t) => t.tag == null ? "slot on the MiR" : `station, tag ${t.tag}${t.oven ? ", door: " + t.oven : ""}`;
+  const mo = $("#man-ovens");
+  mo.textContent = "";
+  if (!s.ovens.length) mo.append(h("tr", {}, h("td", { class: "muted" }, "No ovens in config.OVENS.")));
+  for (const o of s.ovens) mo.append(h("tr", {}, h("td", {}, h("b", {}, o)),
+    h("td", {}, h("button", { class: "man", disabled: s.busy, onclick: () => sendLine(`door ${o} open`) }, "Open door"), " ",
+                h("button", { class: "man", disabled: s.busy, onclick: () => sendLine(`door ${o} close`) }, "Close door"))));
   const tt = $("#targets"), mt = $("#man-targets");
   tt.textContent = mt.textContent = "";
   if (!s.targets.length) for (const t of [tt, mt]) t.append(h("tr", {}, h("td", { class: "muted" }, "No targets yet - teach one in Setup.")));

@@ -129,11 +129,14 @@ class FakeOven:
     """Stands in for oven.Oven: records door commands in a shared list."""
     calls = []
 
+    def __init__(self, name):
+        self.name = name
+
     def open(self, log=print):
-        FakeOven.calls.append("open")
+        FakeOven.calls.append(("open", self.name))
 
     def close(self, log=print):
-        FakeOven.calls.append("close")
+        FakeOven.calls.append(("close", self.name))
 
 
 # taught poses for an oven target: search, close view, clear pose, 2 waypoints, approach (12 cm up, 3 mm off), grasp
@@ -180,8 +183,8 @@ def setup(tmp_path, monkeypatch):
     ur = UR5(rob, rob, rob, cam, teach_user(rob, [VIEW, CLEAR, OUT, ENTRANCE, None, APPROACH, GRASP]),
              log=lambda line: None)
     ur.X = X
-    ur.teach("oven1", 0, door=True)
-    assert FakeOven.calls == ["open"]           # opened right after the close view, left open
+    ur.teach("oven1", 0, oven="oven2")
+    assert FakeOven.calls == [("open", "oven2")]           # opened right after the close view, left open
     FakeOven.calls = []
     return ur, rob, cam
 
@@ -196,7 +199,7 @@ def test_pick_follows_moved_tag_through_waypoints(setup):
     FakeOven.calls = events                                 # door commands land in the same timeline
     ur.pick("oven1")
     # close view, clear pose, door opens, in + out, clear pose, door closes
-    assert events == ["move", "move", "open"] + ["move"] * 7 + ["move", "close"]
+    assert events == ["move", "move", ("open", "oven2")] + ["move"] * 7 + ["move", ("close", "oven2")]
     view, clear, out, entrance, pre, at, back, entrance2, out2, clear2 = rob.moves
     for got, taught in ((view, VIEW), (clear, CLEAR), (out, OUT), (entrance, ENTRANCE), (at, GRASP)):
         assert np.allclose(got, M @ taught, atol=1e-6)
@@ -335,12 +338,13 @@ def test_slot_on_the_mir_needs_no_tag(tmp_path, monkeypatch):
     assert np.allclose(pre[:3, 3] - at[:3, 3], [0, 0, 0.10]) and np.allclose(back, pre)
     assert FakeOven.calls == []
     with pytest.raises(ValueError, match="needs a station"):
-        ur.teach("slot2", door=True)
+        ur.teach("slot2", oven="oven1")
 
 
 def test_targets_from_before_mvp3_keep_their_door(tmp_path, monkeypatch):
     from ur5.arm import UR5 as U
-    assert U.has_door({"oven": "oven1"}) and not U.has_door({"oven": None}) and U.has_door({"door": True})
+    assert U.oven_of({"oven": "oven2"}) == "oven2" and U.oven_of({"oven": None}) is None
+    assert U.oven_of({"door": True}) == "oven1" and U.oven_of({"door": False}) is None   # single-oven MVP3 targets
     assert U.tag({"tags": [4, 5]}) == 4 and U.tag({"tag": 2}) == 2 and U.tag({"tag": None}) is None
 
 

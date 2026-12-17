@@ -7,7 +7,7 @@ import re
 import time
 
 import config
-from ur5.arm import load
+from ur5.arm import UR5, load
 
 RECIPE_DIR = config.DATA / "recipes"
 LOG_DIR = config.DATA / "logs"
@@ -18,7 +18,7 @@ pick TARGET          pick a crucible at a taught station or slot (opens/closes t
 place TARGET         place it there
 home                 arm to the home pose
 gripper open|close
-door open|close      the controlled oven's door
+door OVEN open|close door of an oven in config.OVENS, e.g. door oven2 open
 wait TIME            e.g. 30, 30s, 5m, 1.5h
 pause [message]      wait until Continue is pressed on the page
 say message          write a note to the log
@@ -66,16 +66,25 @@ def check_step(tokens, missions=()):
     elif cmd in ("pick", "place"):
         if len(args) != 1:
             raise RecipeError(f"usage: {cmd} TARGET")
-        if args[0] not in load("targets"):
+        targets = load("targets")
+        if args[0] not in targets:
             raise RecipeError(f"no taught target '{args[0]}'")
+        oven = UR5.oven_of(targets[args[0]])
+        if oven and oven not in config.OVENS:
+            raise RecipeError(f"'{args[0]}' uses oven '{oven}', which is not in config.OVENS")
     elif cmd == "home":
         if args:
             raise RecipeError("'home' takes no arguments")
         if "home" not in load("poses"):
             raise RecipeError("no 'home' pose saved yet")
-    elif cmd in ("gripper", "door"):
+    elif cmd == "gripper":
         if args not in (["open"], ["close"]):
-            raise RecipeError(f"usage: {cmd} open | {cmd} close")
+            raise RecipeError("usage: gripper open | gripper close")
+    elif cmd == "door":
+        if len(args) != 2 or args[1] not in ("open", "close"):
+            raise RecipeError("usage: door OVEN open | door OVEN close")
+        if args[0] not in config.OVENS:
+            raise RecipeError(f"no oven '{args[0]}' in config.OVENS")
     elif cmd == "wait":
         if len(args) != 1:
             raise RecipeError("usage: wait TIME")
@@ -124,7 +133,7 @@ def load_recipe(name, missions=()):
 class Runner:
     def __init__(self, arm, mir, oven, log, abort, wait):
         """arm():   the connected UR5 (connected on first use, so door/wait/say steps don't need the robot)
-        mir, oven: MiR and Oven clients
+        mir:    MiR client;  oven(name): Oven client for that oven
         abort:  threading.Event set by STOP
         wait(msg): show msg on the page and block until Continue/Done"""
         self.arm, self.mir, self.oven, self.log, self.abort, self.wait = arm, mir, oven, log, abort, wait
@@ -144,7 +153,8 @@ class Runner:
         elif cmd == "gripper":
             self.arm().gripper(close=args[0] == "close")
         elif cmd == "door":
-            self.oven.open(self.log) if args[0] == "open" else self.oven.close(self.log)
+            oven = self.oven(args[0])
+            oven.open(self.log) if args[1] == "open" else oven.close(self.log)
         elif cmd == "wait":
             self.sleep(parse_duration(args[0]))
         elif cmd == "pause":
@@ -153,7 +163,8 @@ class Runner:
             self.log(f"note: {' '.join(args)}")
         elif cmd == "status":
             self.log(f"MiR: {self.mir.status()}")
-            self.log(f"oven door: {self.oven.door()}")
+            for name in config.OVENS:
+                self.log(f"{name} door: {self.oven(name).door()}")
 
     def sleep(self, seconds):
         self.wait_until = time.time() + seconds

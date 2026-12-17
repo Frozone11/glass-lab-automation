@@ -11,7 +11,7 @@ config.py        all settings (IPs, camera, tag size, gripper outputs, speeds, o
 ur5/arm.py       UR5: poses, gripper, automatic hand-eye, teach/pick/place for stations and slots
 ur5/vision.py    camera, ArUco/chessboard detection, transform math, hand-eye solver
 mir.py           MiR100 REST API: status, missions, pause/continue
-oven.py          door of the one controlled oven (same ESP32 firmware/API as MVP2)
+oven.py          oven doors (same ESP32 firmware/API as MVP2), ovens listed in config.OVENS
 tests/           offline tests (fake robot, camera, MiR, oven):  python -m pytest
 glaslab.service  starts web.py on boot
 mqtt_broker/     separate service: MiR pose to MQTT for Visual Components
@@ -25,12 +25,12 @@ uv pip install -r requirements.txt
 python -m pytest
 ```
 Edit `config.py`: `ROBOT_IP`, `CAM`, `TAG_SIZE` and `SQUARE` (measured), `GRIP_OPEN_DO` / `GRIP_CLOSE_DO`,
-`OVEN_HOST` / `OVEN_KEY` (the oven with door control), `MIR_IP` / `MIR_USER` / `MIR_PASSWORD`.
+`OVENS` (name -> address and key of each oven with door control), `MIR_IP` / `MIR_USER` / `MIR_PASSWORD`.
 
 ## Use
 Open http://<NUC-IP>:8000 (http://192.168.12.18:8000 on the MiR network). When a step needs you, the bar at the
 top shows what to do: move the arm with the pendant, then **Continue**. **Done** ends a loop (calibration captures,
-waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops the oven door - the E-stop is still the real one.
+waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops all oven doors - the E-stop is still the real one.
 
 **Setup tab, once:**
 1. Camera calibration: chessboard, ~20 captures (error < 0.5 px)
@@ -40,8 +40,8 @@ waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops the oven d
 4. Teach targets:
    - **Station** (an oven, a table): park the MiR so its tag is in view from `search`. Teach asks for a close view,
      waypoints, the approach straight above the spot and the grasp. Stored relative to the tag, so it follows the
-     station wherever the MiR parks. Tick **Door control** for the oven in `config.py`: then a clear pose is taught
-     too, and the door opens/closes around every pick/place. Without it the oven is treated as always open.
+     station wherever the MiR parks. Pick an oven under **Door control** (from `config.OVENS`): then a clear pose
+     is taught too, and that oven's door opens/closes around every pick/place. With "none" the oven is treated as always open.
    - **Slot** (crucible holder on the MiR): no tag. Teach asks for waypoints, approach and grasp, stored in the arm's
      own frame. Re-teach if the holder or the arm is moved on the MiR.
 
@@ -53,7 +53,7 @@ waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops the oven d
 | `pick TARGET` / `place TARGET` | `pick slot1`, `place oven1` (the arm goes home afterwards) |
 | `home` | arm to the home pose |
 | `gripper open` / `gripper close` | |
-| `door open` / `door close` | the controlled oven |
+| `door OVEN open` / `door OVEN close` | `door oven2 open` (an oven in `config.OVENS`) |
 | `wait TIME` | `wait 30`, `wait 5m` |
 | `pause [message]` | waits for Continue |
 | `say message` | note in the log |

@@ -16,9 +16,12 @@ APPROACH = 0.10                 # m straight above the grasp pose to come down f
 SPEED, ACC = 0.05, 0.2          # linear moves near the object (m/s, m/s^2) - slow until trusted
 JSPEED, JACC = 0.5, 0.5         # joint moves (rad/s, rad/s^2)
 
-# The one oven with door control (same ESP32 firmware as MVP2). Stations taught "with door control" use it;
-# any other station is treated as an oven whose door is always open.
-OVEN_HOST, OVEN_KEY = "192.168.12.50", "oven_control"
+# Ovens with door control (same ESP32 firmware/API as MVP2): name -> address and API key. A station is linked to
+# one of these when taught; a station without a link is treated as an oven whose door is always open.
+OVENS = {
+    "oven1": {"host": "192.168.12.50", "key": "oven_control"},
+    "oven2": {"host": "192.168.12.51", "key": "oven_control"},   # the simulated oven: set its real address
+}
 OVEN_DOOR_TIMEOUT = 30          # s to wait for a door move, must be longer than a full move
 
 # MiR100 REST API. User/password as in the MiR web interface (factory default often admin / admin).

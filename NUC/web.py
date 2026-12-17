@@ -1,6 +1,6 @@
 """MVP3 web interface on the NUC:  python web.py   then open http://<NUC-IP>:8000
 
-Run recipes, edit them, control MiR / arm / oven door by hand, calibrate and teach, read logs - all from one page.
+Run recipes, edit them, control MiR / arm / oven doors by hand, calibrate and teach, read logs - all from one page.
 One job (a recipe, a manual command or a setup step) runs at a time in a worker thread. When a job needs the
 operator it calls wait(msg): the page shows the message with Continue / Done and the job blocks until one is
 pressed. STOP always works. Started on boot by glaslab.service; the Update button pulls from git and restarts.
@@ -82,12 +82,18 @@ def poll_hardware(hw):
     """Keep hw (shown in the top bar) fresh in the background, so the page never waits on a device."""
     n = 0
     while True:
-        for key, fn in (("mir", lambda: MiR().status(timeout=1)), ("oven", lambda: Oven().door(timeout=1)),
-                        ("ur5", ur5_status)):
+        for key, fn in (("mir", lambda: MiR().status(timeout=1)), ("ur5", ur5_status)):
             try:
                 hw[key] = fn()
             except Exception as e:
                 hw[key] = {"error": str(e)}
+        ovens = {}
+        for name in config.OVENS:
+            try:
+                ovens[name] = Oven(name).door(timeout=1)
+            except Exception as e:
+                ovens[name] = {"error": str(e)}
+        hw["ovens"] = ovens
         if n % 15 == 0:  # mission list every ~30 s
             try:
                 hw["missions"] = MiR().missions(timeout=2)
@@ -106,7 +112,7 @@ class Controller:
         self.job, self.thread, self.ur, self.runner = None, None, None, None
         self.abort = threading.Event()
         self.answers = queue.Queue()
-        self.hw = {"mir": None, "oven": None, "ur5": None, "missions": []}
+        self.hw = {"mir": None, "ovens": {}, "ur5": None, "missions": []}
 
     # --- jobs ---
     def busy(self):
@@ -170,14 +176,15 @@ class Controller:
                 self.ur.c.stopScript()  # halts a running move; the move then fails and the job ends
             except Exception as e:
                 self.log(f"   UR5: could not stop ({e})")
-        for name, fn in (("MiR", lambda: MiR().pause()), ("oven", lambda: Oven().stop())):
+        stops = [("MiR", lambda: MiR().pause())] + [(o, lambda o=o: Oven(o).stop()) for o in config.OVENS]
+        for name, fn in stops:
             try:
                 fn()
             except Exception as e:
                 self.log(f"   {name}: could not stop ({e})")
 
     def _runner(self):
-        self.runner = mvp3.Runner(self.arm, MiR(), Oven(), self.log, self.abort, self.wait)
+        self.runner = mvp3.Runner(self.arm, MiR(), Oven, self.log, self.abort, self.wait)
         return self.runner
 
     # --- what the page can start ---
@@ -225,12 +232,14 @@ class Controller:
             tag = d.get("tag")
             if tag is not None and not (isinstance(tag, int) and 0 <= tag < 50):
                 raise ApiError(400, "Tag: 0-49 (or none for a slot on the MiR)")
-            door = bool(d.get("door"))
-            if door and tag is None:
+            oven = d.get("oven") or None
+            if oven and tag is None:
                 raise ApiError(400, "Door control needs a station with a tag, not a slot.")
+            if oven and oven not in config.OVENS:
+                raise ApiError(400, f"no oven '{oven}' in config.OVENS")
 
             def teach():
-                self.arm().teach(name, tag, door)
+                self.arm().teach(name, tag, oven)
                 self.log(f"target '{name}' saved")
             return self.start({"kind": "setup", "name": f"teach {name}"}, teach)
         raise ApiError(400, f"unknown setup action '{action}'")
@@ -274,7 +283,8 @@ class Controller:
             "intrinsics": self.cam.calib_error or "ok",
             "handeye": (config.DATA / "handeye.npy").exists(),
             "poses": sorted(load("poses")),
-            "targets": [{"name": k, "tag": UR5.tag(v), "door": UR5.has_door(v)} for k, v in sorted(targets.items())],
+            "targets": [{"name": k, "tag": UR5.tag(v), "oven": UR5.oven_of(v)} for k, v in sorted(targets.items())],
+            "ovens": list(config.OVENS),
         }
 
 

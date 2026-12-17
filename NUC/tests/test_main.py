@@ -11,6 +11,7 @@ from ur5.arm import save
 @pytest.fixture(autouse=True)
 def data(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "OVENS", {"oven1": {}, "oven2": {}})
     save("targets", {"oven1": {"tag": 1}, "slot1": {"tag": None}})
     save("poses", {"home": [0] * 6})
 
@@ -19,7 +20,7 @@ RECIPE = """
 mir go to oven1      # mission names keep their spaces and case
 pick slot1
 place oven1
-door close
+door oven2 close
 gripper open
 wait 0.1
 pause check the crucible
@@ -40,7 +41,9 @@ def test_good_recipe():
     ("pick oven9", "no taught target 'oven9'"),
     ("pick", "usage: pick TARGET"),
     ("mir go to mars", "no MiR mission called 'go to mars'"),
-    ("door wiggle", "usage: door open"),
+    ("door wiggle", "usage: door OVEN open"),
+    ("door oven1", "usage: door OVEN open"),
+    ("door oven9 open", "no oven 'oven9'"),
     ("gripper", "usage: gripper open"),
     ("wait soon", "bad time"),
     ("home now", "takes no arguments"),
@@ -60,6 +63,11 @@ def test_mir_and_home_need_a_home_pose():
     assert "no 'home' pose" in main.check_recipe_text("home")[1][0][1]
 
 
+def test_target_linked_to_a_removed_oven():
+    save("targets", {"oven3": {"tag": 3, "oven": "oven3"}})
+    assert "uses oven 'oven3', which is not in config.OVENS" in main.check_recipe_text("pick oven3")[1][0][1]
+
+
 def test_empty_recipe():
     assert main.check_recipe_text("# only a comment\n")[1] == [(0, "recipe has no steps")]
 
@@ -75,7 +83,8 @@ class Recorder:
 
 def test_runner_order():
     calls = []
-    arm, mir, oven = Recorder(calls, "arm"), Recorder(calls, "mir"), Recorder(calls, "oven")
+    arm, mir = Recorder(calls, "arm"), Recorder(calls, "mir")
+    oven = lambda name: Recorder(calls, name)
     prompts = []
     runner = main.Runner(lambda: arm, mir, oven, lambda line: None, threading.Event(),
                          lambda msg: prompts.append(msg) or "next")
@@ -84,7 +93,7 @@ def test_runner_order():
     assert calls == [("arm", "go", "home"), ("mir", "run_mission", "go to oven1"),   # arm home before driving
                      ("arm", "pick", "slot1"), ("arm", "go", "home"),
                      ("arm", "place", "oven1"), ("arm", "go", "home"),
-                     ("oven", "close"), ("arm", "gripper"), ("arm", "go", "home")]
+                     ("oven2", "close"), ("arm", "gripper"), ("arm", "go", "home")]
     assert prompts == ["check the crucible"]
 
 

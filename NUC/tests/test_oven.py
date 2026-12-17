@@ -48,8 +48,8 @@ def esp32(monkeypatch):
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    monkeypatch.setattr(config, "OVEN_HOST", f"127.0.0.1:{srv.server_address[1]}")
-    monkeypatch.setattr(config, "OVEN_KEY", "oven_control")
+    monkeypatch.setattr(config, "OVENS", {"oven1": {"host": f"127.0.0.1:{srv.server_address[1]}",
+                                                    "key": "oven_control"}})
     monkeypatch.setattr(config, "OVEN_DOOR_TIMEOUT", 3)
     yield state
     srv.shutdown()
@@ -60,7 +60,7 @@ def quiet(line):
 
 
 def test_open_and_close_wait_for_the_door(esp32):
-    oven = Oven()
+    oven = Oven("oven1")
     t0 = time.time()
     oven.open(quiet)
     assert esp32["door"] == "open" and time.time() - t0 >= 0.3   # waited until the door was really open
@@ -72,31 +72,35 @@ def test_open_and_close_wait_for_the_door(esp32):
 def test_already_open_is_fine(esp32):
     esp32["door"] = "open"
     lines = []
-    Oven().open(lines.append)
+    Oven("oven1").open(lines.append)
     assert "already open" in lines[0] and esp32["door"] == "open"
 
 
 def test_failed_move_raises_with_nano_status(esp32):
     esp32["end_as"] = "unknown"  # e.g. Nano ERR: the ESP32 marks the door unknown
     with pytest.raises(RuntimeError, match="ended up 'unknown' instead of 'open'.*error"):
-        Oven().open(quiet)
+        Oven("oven1").open(quiet)
 
 
 def test_stuck_door_times_out(esp32, monkeypatch):
     monkeypatch.setattr(config, "OVEN_DOOR_TIMEOUT", 0.6)
     esp32["move_time"] = 99
     with pytest.raises(RuntimeError, match="still moving after"):
-        Oven().open(quiet)
+        Oven("oven1").open(quiet)
 
 
 def test_wrong_key_reported(esp32, monkeypatch):
-    monkeypatch.setattr(config, "OVEN_KEY", "nope")
+    monkeypatch.setitem(config.OVENS["oven1"], "key", "nope")
     with pytest.raises(RuntimeError, match="HTTP 403"):
-        Oven().door()
+        Oven("oven1").door()
 
 
 def test_unreachable_reported(monkeypatch):
-    monkeypatch.setattr(config, "OVEN_HOST", "127.0.0.1:1")
+    monkeypatch.setattr(config, "OVENS", {"oven1": {"host": "127.0.0.1:1", "key": "k"}})
     with pytest.raises(RuntimeError, match="not reachable"):
-        Oven().door(timeout=1)
+        Oven("oven1").door(timeout=1)
 
+
+def test_unknown_oven():
+    with pytest.raises(ValueError):
+        Oven("nope")

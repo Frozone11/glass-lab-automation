@@ -2,7 +2,7 @@
 
 Two kinds of target:
   station  found by its ArUco tag (e.g. an oven): everything is stored relative to the tag, so it follows the
-           station wherever the MiR parks. Optionally with door control (the one oven in config).
+           station wherever the MiR parks. Optionally linked to an oven in config.OVENS for door control.
   slot     a crucible holder on the MiR deck: fixed to the arm, so it is stored in the arm's base frame and
            needs no tag or camera."""
 import json
@@ -212,13 +212,15 @@ class UR5:
             raise RuntimeError("no 'search' pose yet - set it first (Setup: Set search pose)")
         self.go("search")
 
-    def teach(self, name, tag_id=None, door=False):
+    def teach(self, name, tag_id=None, oven=None):
         """Station (tag_id given): from the search pose, a close view of the tag, (door: a CLEAR pose out of
         the door's way, then the door opens), waypoints on the way in, the approach straight above the spot and the
         grasp pose - all stored relative to the tag.
-        Slot (tag_id None): waypoints, approach and grasp in the arm's base frame - no search, tag or camera."""
-        if door and tag_id is None:
+        Slot (tag_id None): waypoints, approach and grasp in the arm's base frame - no search, tag or camera.
+        oven: name in config.OVENS whose door is opened/closed around this station, or None (door always open)."""
+        if oven and tag_id is None:
             raise ValueError("door control needs a station (a tag), not a slot")
+        door = Oven(oven) if oven else None  # unknown name: fails here, before anything moves
         T_bt, tag_view, q_view = np.eye(4), None, None
         rel = lambda: (inv(T_bt) @ self.tcp()).tolist()
         joints = lambda: list(self.r.getActualQ())  # stored so runs use the same arm configuration as taught
@@ -234,7 +236,7 @@ class UR5:
             self.freedrive("CLEAR pose: move the arm out of the way of the opening door (the camera doesn't need to "
                            "see anything here). The door opens after this.")
             tag_clear, q_clear = rel(), joints()
-            Oven().open(self.log)
+            door.open(self.log)
         while self.freedrive(f"WAYPOINT {len(path) + 1} on the way in (e.g. the oven approach). "
                              f"Continue = save this point, Done = no more waypoints (doesn't save).") != "done":
             path.append(rel())
@@ -251,7 +253,7 @@ class UR5:
         if sideways > 5:
             self.log(f"   note: approach was {sideways:.0f} mm off to the side - it will go straight down instead")
         targets = load("targets")
-        targets[name] = {"tag": tag_id, "door": door, "base_tag": T_bt.tolist(),
+        targets[name] = {"tag": tag_id, "oven": oven, "base_tag": T_bt.tolist(),
                          "tag_view": tag_view, "tag_clear": tag_clear, "path": path,
                          "approach_height": float(height), "tag_grasp": rel(),
                          "q_view": q_view, "q_clear": q_clear, "path_q": path_q, "q_grasp": q_grasp}
@@ -266,8 +268,10 @@ class UR5:
         return t["tags"][0] if t.get("tags") else t.get("tag")
 
     @staticmethod
-    def has_door(t):
-        return t.get("door", bool(t.get("oven")))  # targets taught before MVP3 stored the oven's name
+    def oven_of(t):
+        """Name of the oven whose door this target controls, or None. Targets taught with the single-oven MVP3
+        version stored "door": true - that was the first oven in config.OVENS."""
+        return t.get("oven") or (next(iter(config.OVENS)) if t.get("door") else None)
 
     def find(self, name):
         """Search pose, find the tag, then refine from the taught close view; returns the tag pose in the base frame.
@@ -283,8 +287,8 @@ class UR5:
         """(station: search, close view) -> (door: clear pose, open door) -> waypoints -> approach -> straight down ->
         action -> straight up -> waypoints backwards -> (door: clear pose, close door). The caller then goes home."""
         t = load("targets")[name]
+        oven = Oven(self.oven_of(t)) if self.oven_of(t) else None      # unknown oven: fails before moving
         T_bt = np.eye(4) if self.tag(t) is None else self.find(name)  # with a door: measured while still closed
-        oven = Oven() if self.has_door(t) else None
         clear = T_bt @ np.array(t["tag_clear"]) if t.get("tag_clear") else None
         if clear is not None:
             self.goto(clear, t.get("q_clear"), config.SPEED * 3, "clear pose")

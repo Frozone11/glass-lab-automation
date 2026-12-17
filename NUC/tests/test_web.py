@@ -45,7 +45,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "RECIPE_DIR", tmp_path / "recipes")
     monkeypatch.setattr(main, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(config, "MIR_IP", "127.0.0.1:1")      # STOP must not reach the real MiR ...
-    monkeypatch.setattr(config, "OVEN_HOST", "127.0.0.1:1")   # ... or the real oven (port 1: refused at once)
+    monkeypatch.setattr(config, "OVENS", {o: {"host": "127.0.0.1:1", "key": "k"} for o in ("oven1", "oven2")})  # ... or ovens
     ctl = web.Controller(FakeWebCam(), web.Log())
     srv = web.make_server(ctl, port=0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -87,7 +87,9 @@ def test_bad_requests_rejected(server):
     url, _ = server
     assert call(url + "/api/setup", "POST", {"action": "teach", "name": "bad name!", "tag": 1})[0] == 400
     assert call(url + "/api/setup", "POST", {"action": "teach", "name": "oven1", "tag": 99})[0] == 400
-    assert call(url + "/api/setup", "POST", {"action": "teach", "name": "s", "tag": None, "door": True})[0] == 400
+    assert call(url + "/api/setup", "POST", {"action": "teach", "name": "s", "tag": None, "oven": "oven1"})[0] == 400
+    assert call(url + "/api/setup", "POST", {"action": "teach", "name": "o", "tag": 1, "oven": "oven9"})[0] == 400
+    assert call(url + "/api/command", "POST", {"line": "door oven9 open"})[0] == 400
     assert call(url + "/api/setup", "POST", {"action": "manual_handeye"})[0] == 400
     assert call(url + "/api/setup", "POST", {"action": "go", "name": "nowhere"})[0] == 400
     assert call(url + "/api/command", "POST", {"line": "pick nothere"})[0] == 400
@@ -148,7 +150,8 @@ def test_delete_target_and_pose(server):
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"}) == (200, {"ok": True})
     assert call(url + "/api/delete", "POST", {"kind": "poses", "name": "home"}) == (200, {"ok": True})
     s = state(url)
-    assert s["targets"] == [{"name": "oven1", "tag": 1, "door": True}] and s["poses"] == []   # old target keeps its door
+    assert s["targets"] == [{"name": "oven1", "tag": 1, "oven": "oven1"}] and s["poses"] == []   # old target keeps its oven
+    assert s["ovens"] == ["oven1", "oven2"]
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"})[0] == 404
     assert call(url + "/api/delete", "POST", {"kind": "../etc", "name": "x"})[0] == 400
 
