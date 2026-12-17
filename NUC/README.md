@@ -37,7 +37,8 @@ waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops the oven d
 2. Hand-eye calibration: chessboard fixed on the MiR, the arm moves by itself from `board_view` (asked the first time)
 3. **Search poses**: Set look left and Set look right (`search_left` / `search_right`), a view out over each side of
    the MiR, used to find the tags of the stations on that side. Then set `home` (tucked in, the MiR only drives
-   from here). Stations taught with the old single `search` pose must be re-taught with a side.
+   from here). The arm only ever enters a search pose from `home`, never straight from one side to the other.
+   Stations taught with the old single `search` pose must be re-taught with a side.
 4. Teach targets:
    - **Station** (an oven, a table): pick which side of the MiR it is on, and park so its tag is in view from that
      side's search pose. Every pick/place there starts from it. Teach asks for a close view,

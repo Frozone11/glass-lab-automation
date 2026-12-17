@@ -146,9 +146,12 @@ APPROACH = to_T([0.803, 0.15, 0.16, np.pi, 0, 0])
 GRASP = to_T([0.8, 0.15, 0.04, np.pi, 0, 0])
 
 
+HOME_Q = fake_q(to_T([0.3, 0, 0.5, np.pi, 0, 0]), 0)
+
+
 def save_search():
     from ur5.arm import save
-    save("poses", {"search_left": fake_q(SEARCH, 0)})
+    save("poses", {"home": HOME_Q, "search_left": fake_q(SEARCH, 0)})
 
 
 def teach_user(rob, steps):
@@ -232,7 +235,7 @@ def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "GRIP_TIME", 0)
     monkeypatch.setattr("ur5.arm.time.sleep", lambda s: None)
     from ur5.arm import save
-    save("poses", {"search_left": fake_q(SEARCH, 1)})            # look-left pose: wrist flipped
+    save("poses", {"home": HOME_Q, "search_left": fake_q(SEARCH, 1)})            # look-left pose: wrist flipped
     rob = FakeRobot()
     X = to_T([0.0, 0.06, 0.03, 0, 0, 0])
     cam = FakeCam(rob, X, yaw([0.5, 0.1, 0.0], 0))
@@ -253,14 +256,15 @@ def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
     real_moveL = rob.moveL
     rob.moveL = lambda p, *a: (seen.append(rob.branch), real_moveL(p, *a))[1]
     ur.pick("table")
-    assert rob.joint_moves[0][4] < 0                            # went to the search pose (wrist flipped)
-    assert rob.joint_moves[1][4] > 0                            # close view: joint move to the taught joints first
+    assert rob.joint_moves[0] == HOME_Q                         # search poses are entered from home
+    assert rob.joint_moves[1][4] < 0                            # went to the search pose (wrist flipped)
+    assert rob.joint_moves[2][4] > 0                            # close view: joint move to the taught joints first
     assert set(seen) == {0}                                     # every straight move in the taught configuration
     monkeypatch.setattr(config, "ALLOW_CONFIG_SWITCH", False)   # final demo: refuse instead
     rob.joint_moves = []
     with pytest.raises(RuntimeError, match="another configuration"):
         ur.pick("table")
-    assert len(rob.joint_moves) == 1                            # only the search pose - stopped before switching
+    assert len(rob.joint_moves) == 2                            # home + search pose - stopped before switching
 
 
 def test_approach_below_grasp_rejected(tmp_path, monkeypatch):
@@ -365,6 +369,25 @@ def test_station_uses_its_sides_search_pose(setup, monkeypatch):
     assert gone == ["search_left", "search_right"]
     with pytest.raises(RuntimeError, match="no side.*re-teach"):         # taught with the old single search pose
         ur.find("old")
+
+
+def test_search_poses_only_from_home(tmp_path, monkeypatch):
+    """Never straight from look right to look left (or back): every search pose is entered from home."""
+    from ur5.arm import save
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    rob = FakeRobot()
+    ur = UR5(rob, rob, rob, None, None, log=lambda line: None)
+    L, R = fake_q(SEARCH, 0), fake_q(to_T([0.45, -0.4, 0.6, np.pi, 0, 0]), 0)
+    save("poses", {"search_left": L, "search_right": R})
+    with pytest.raises(RuntimeError, match="no 'home' pose"):
+        ur.search("left")
+    assert rob.joint_moves == []                                # nothing moved
+    save("poses", {"home": HOME_Q, "search_left": L, "search_right": R})
+    ur.search("right")
+    ur.search("left")
+    ur.go("search_left")
+    ur.go("home")
+    assert rob.joint_moves == [HOME_Q, R, HOME_Q, L, HOME_Q, L, HOME_Q]
 
 
 class FakeBoardCam:

@@ -114,8 +114,14 @@ class UR5:
         time.sleep(config.GRIP_TIME)
 
     def go(self, name):
-        """Joint move to a pose saved with save_pose (fixed relative to the MiR: home, park, ...)."""
-        self.move("moveJ", load("poses")[name], config.JSPEED, config.JACC, name)
+        """Joint move to a pose saved with save_pose (fixed relative to the MiR: home, park, ...).
+        A search pose is only ever entered from home: never straight from one side of the MiR to the other."""
+        poses = load("poses")
+        if name.startswith("search_"):
+            if "home" not in poses:
+                raise RuntimeError(f"no 'home' pose - set it first: the arm only goes to {name} from home")
+            self.move("moveJ", poses["home"], config.JSPEED, config.JACC, f"home (on the way to {name})")
+        self.move("moveJ", poses[name], config.JSPEED, config.JACC, name)
 
     def save_pose(self, name):
         poses = load("poses")
