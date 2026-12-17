@@ -1,20 +1,21 @@
-# GlasLab NUC control
+# GlasLab MVP3 control (NUC)
 
-Runs on the NUC on the MiR and pulls MiR, UR5 and ovens together. For now: UR5 calibration, teaching and pick/place,
-all from a web page.
+MVP3: the MiR drives around with the UR5, which picks and places crucibles using ArUco tags. Runs on the NUC on the
+MiR (the wrist camera is plugged in there) and is used from a web page, like MVP2.
 
 ```
-web.py           web server: control page, live camera, jobs (python web.py)
-demo.py          demo recipes (mir / pick / place / door / home / wait), checked then run step by step
-mir.py           MiR100 REST API: status, missions (stations), pause/continue
-oven.py          oven door open/close through the oven's ESP32 (HTTP, same firmware/API as MVP2), waits for the door
-web/index.html   the control page
-config.py        all settings (IPs, camera, tag size, gripper outputs, speeds, port)
+web.py           web server + the page's API, live camera, Update button (python web.py)
+main.py          recipes: commands, checking, running (like MVP2's main.py)
+web/index.html   the page: Run, Recipes, Manual control, Setup, Logs
+config.py        all settings (IPs, camera, tag size, gripper outputs, speeds, oven, port)
+ur5/arm.py       UR5: poses, gripper, automatic hand-eye, teach/pick/place for stations and slots
 ur5/vision.py    camera, ArUco/chessboard detection, transform math, hand-eye solver
-ur5/arm.py       UR5 class: named poses, gripper, teach/pick/place relative to a tag
-tests/           offline tests (fake robot + camera):  python -m pytest
+mir.py           MiR100 REST API: status, missions, pause/continue
+oven.py          door of the one controlled oven (same ESP32 firmware/API as MVP2)
+tests/           offline tests (fake robot, camera, MiR, oven):  python -m pytest
 glaslab.service  starts web.py on boot
-~/glaslab-data/  calibration and taught poses, per device, created automatically (not in git)
+mqtt_broker/     separate service: MiR pose to MQTT for Visual Components
+~/glaslab-data/  calibration, taught poses, recipes and logs - per device, not in git
 ```
 
 ## Setup
@@ -24,48 +25,53 @@ uv pip install -r requirements.txt
 python -m pytest
 ```
 Edit `config.py`: `ROBOT_IP`, `CAM`, `TAG_SIZE` and `SQUARE` (measured), `GRIP_OPEN_DO` / `GRIP_CLOSE_DO`,
-`OVENS` (each oven's ESP32 IP and API key, the same as `OVEN_HOST` / `OVEN_KEY` in MVP2), and `MIR_IP` /
-`MIR_USER` / `MIR_PASSWORD`.
+`OVEN_HOST` / `OVEN_KEY` (the oven with door control), `MIR_IP` / `MIR_USER` / `MIR_PASSWORD`.
 
 ## Use
-`python web.py`, then open http://localhost:8000 on the NUC, or http://<NUC-IP>:8000 from another computer
-on the same network. When a step needs you, the page shows what to do: move the arm with the pendant, then
-**Continue**. **Done** ends a loop (calibration captures). **STOP** halts the arm - the E-stop is still the real one.
+Open http://<NUC-IP>:8000 (http://192.168.12.18:8000 on the MiR network). When a step needs you, the bar at the
+top shows what to do: move the arm with the pendant, then **Continue**. **Done** ends a loop (calibration captures,
+waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops the oven door - the E-stop is still the real one.
 
-1. Camera calibration - chessboard, ~20 captures (error < 0.5 px)
-2. Hand-eye calibration - chessboard fixed, 12+ tilted poses (spread < 2-3 mm)
-3. Save pose `home` - tucked in over the platform (the MiR only drives with the arm here)
-4. Set search pose - one general view out over the side of the MiR at table height, used for every station
-5. Teach a target per oven (e.g. `oven1`, tag 1 on the oven door, oven `oven1`), with the MiR parked so the tag is
-   in view from the search pose: close view (door closed), clear pose (arm out of the door's way), the door opens,
-   waypoints on the way in (e.g. the oven approach; Done when finished), approach straight above the spot, grasp.
-   All of it is stored relative to the tag, so the oven can be moved: just park the MiR in front of it again.
-6. MiR: run a mission (station, made in the MiR web interface) with Go - the arm goes home first.
-   Check a target: finds its tag from the search pose and shows how the MiR is parked compared with when it was taught.
-7. Pick / Place
+**Setup tab, once:**
+1. Camera calibration: chessboard, ~20 captures (error < 0.5 px)
+2. Hand-eye calibration: chessboard fixed on the MiR, the arm moves by itself from `board_view` (asked the first time)
+3. Set `home` (tucked in, the MiR only drives from here) and `search` (one view out over the side of the MiR)
+4. Teach targets:
+   - **Station** (an oven, a table): park the MiR so its tag is in view from `search`. Teach asks for a close view,
+     waypoints, the approach straight above the spot and the grasp. Stored relative to the tag, so it follows the
+     station wherever the MiR parks. Tick **Door control** for the oven in `config.py`: then a clear pose is taught
+     too, and the door opens/closes around every pick/place. Without it the oven is treated as always open.
+   - **Slot** (crucible holder on the MiR): no tag. Teach asks for waypoints, approach and grasp, stored in the arm's
+     own frame. Re-teach if the holder or the arm is moved on the MiR.
 
-## Demos
-The **Demos** menu shows a clean view for presenting: pick a demo, Run, and watch the steps tick off with the system
-state, a small camera and the latest log beside them. Demos are typed recipes, one command per line, saved per device
-in `~/glaslab-data/demos.json`:
-```
-mir go to oven1      # a MiR mission (the arm goes home first)
-pick oven1           # a taught target
-mir go to table
-place spot
-```
-Also `door open|close <oven>`, `home`, `wait <seconds>`. The whole recipe is checked before anything moves.
+**Recipes** (Recipes tab, steps or text), one command per line:
 
-## Run on boot
+| Command | Example |
+|---|---|
+| `mir MISSION` | `mir go to oven1` (a mission from the MiR web interface; the arm goes home first) |
+| `pick TARGET` / `place TARGET` | `pick slot1`, `place oven1` (the arm goes home afterwards) |
+| `home` | arm to the home pose |
+| `gripper open` / `gripper close` | |
+| `door open` / `door close` | the controlled oven |
+| `wait TIME` | `wait 30`, `wait 5m` |
+| `pause [message]` | waits for Continue |
+| `say message` | note in the log |
+| `status` | MiR and oven status in the log |
+
+The whole recipe is checked (targets taught, missions exist, home pose saved) before anything moves.
+Every command also works by hand in Manual control.
+
+## Run on boot and update
 ```bash
 sudo cp glaslab.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now glaslab
 ```
-The door state is stored by the ESP32, not measured. If a door move is interrupted (STOP also stops the door), the
-state becomes `unknown`: bring the door back to fully closed with the raw stepper controls at
-`http://<ESP32 IP>/debug` before running again.
+After that, push to the branch the NUC has checked out and press **Update from git** (Setup tab): it pulls and
+restarts. Taught poses, recipes and logs are in `~/glaslab-data`, so an update never touches them.
+Console logs: `journalctl -u glaslab -f`. The service assumes user `robotlab` and the repo in
+`~/glass-lab-automation`; edit `glaslab.service` if that differs.
 
-Logs: `journalctl -u glaslab -f`. After a `git pull`: `sudo systemctl restart glaslab`.
-The service assumes user `robotlab` and the repo in `~/glass-lab-automation`; edit the paths in
-`glaslab.service` if that differs.
+The oven door state is stored by the ESP32, not measured. If a door move is interrupted (STOP also stops the door),
+the state becomes `unknown`: bring the door back to fully closed with the raw stepper controls at
+`http://<ESP32 IP>/debug` before running again.

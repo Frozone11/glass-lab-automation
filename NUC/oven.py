@@ -1,5 +1,5 @@
-"""Oven door control through the oven's ESP32 (HTTP, same firmware and API as the MVP2 control script).
-Ovens (address + API key) are set in config.OVENS."""
+"""Door control of the one controlled oven, through its ESP32 (HTTP, same firmware and API as MVP2).
+Address and API key: config.OVEN_HOST / config.OVEN_KEY."""
 import time
 import urllib.error
 import urllib.parse
@@ -19,11 +19,9 @@ _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # talk to 
 
 
 class Oven:
-    def __init__(self, name):
-        if name not in config.OVENS:
-            raise ValueError(f"no oven '{name}' in config.OVENS")
-        self.name = name
-        self.host, self.key = config.OVENS[name]["host"], config.OVENS[name]["key"]
+    def __init__(self):
+        self.name = "oven"
+        self.host, self.key = config.OVEN_HOST, config.OVEN_KEY
 
     def _get(self, endpoint, timeout=5):
         url = f"http://{self.host}{ENDPOINTS[endpoint]}?{urllib.parse.urlencode({'key': self.key})}"

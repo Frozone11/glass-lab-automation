@@ -3,323 +3,1125 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GlasLab control</title>
+<title>GlassLab MVP3</title>
 <style>
-  :root { --bg:#f4f5f7; --card:#fff; --ink:#1c1f24; --mute:#6b7280; --line:#e3e5e8;
-          --ok:#1f8a4c; --warn:#b7791f; --bad:#c53030; --act:#2563eb; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
-  header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--card);
-           border-bottom:1px solid var(--line); flex-wrap:wrap; }
-  header h1 { font-size:17px; margin:0 12px 0 0; }
-  .chip { padding:3px 10px; border-radius:99px; font-size:13px; background:#eef0f3; }
-  .chip.ok { background:#e3f4ea; color:var(--ok); } .chip.bad { background:#fde8e8; color:var(--bad); }
-  .chip.busy { background:#e6eefe; color:var(--act); }
-  #stop { background:var(--bad); color:#fff; font-weight:700; font-size:16px;
-          padding:10px 26px; border:0; border-radius:8px; cursor:pointer; }
-  main { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr); gap:16px; padding:16px; }
-  @media (max-width:900px) { main { grid-template-columns:1fr; } }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:16px; }
-  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); margin:0 0 10px; }
-  #cam { width:100%; border-radius:8px; background:#111; display:block; aspect-ratio:16/9; object-fit:contain; }
-  #prompt { border:2px solid var(--act); background:#f2f6ff; }
-  #prompt.idle { border-color:var(--line); background:var(--card); }
-  #msg { font-size:17px; margin-bottom:12px; min-height:1.4em; }
-  button { font:inherit; padding:7px 14px; border-radius:7px; border:1px solid var(--line); background:#fff; cursor:pointer; }
-  button.primary { background:var(--act); color:#fff; border-color:var(--act); }
-  button:disabled { opacity:.45; cursor:not-allowed; }
-  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
-  input { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:7px; width:9em; }
-  input.num { width:4.5em; }
-  select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:#fff; }
-  table { width:100%; border-collapse:collapse; }
-  td { padding:6px 4px; border-top:1px solid var(--line); }
-  td:last-child { text-align:right; white-space:nowrap; }
-  .mute { color:var(--mute); font-size:13px; }
-  nav { display:flex; gap:4px; margin-right:8px; }
-  nav button { border:0; background:none; padding:6px 12px; border-radius:7px; color:var(--mute); font-weight:600; }
-  nav button.on { background:#eef0f3; color:var(--ink); }
-  [hidden] { display:none !important; }
-  textarea { font:13.5px/1.5 ui-monospace, monospace; width:100%; padding:8px; border:1px solid var(--line); border-radius:7px; resize:vertical; }
-  .steps { list-style:none; padding:0; margin:8px 0 0; font-size:16px; }
-  .steps li { padding:8px 10px; border-radius:7px; display:flex; gap:10px; }
-  .steps li .mark { width:1.2em; text-align:center; color:var(--mute); }
-  .steps li.done { color:var(--mute); } .steps li.done .mark { color:var(--ok); }
-  .steps li.now { background:#e6eefe; font-weight:600; } .steps li.now .mark { color:var(--act); }
-  .steps li.fail { background:#fde8e8; color:var(--bad); } .steps li.fail .mark { color:var(--bad); }
-  #d-cam { width:100%; border-radius:8px; background:#111; display:block; aspect-ratio:16/9; object-fit:contain; }
-  #d-state td:first-child { color:var(--mute); width:30%; }
-  #d-log { height:150px; }
-  #log, #d-log { font:12.5px/1.45 ui-monospace, monospace; background:#15181d; color:#d7dce2; border-radius:8px;
-         padding:10px; height:260px; overflow:auto; white-space:pre-wrap; margin:0; }
+:root {
+  color-scheme: light;
+  --bg: #dde3e8;
+  --panel: #f6f8f9;
+  --sunken: #e9edf0;
+  --ink: #17202a;
+  --muted: #5a6672;
+  --line: #b8c2cb;
+  --accent: #1f5fa8;
+  --accent-ink: #ffffff;
+  --ok: #2b7a3a;
+  --warn: #a86400;
+  --bad: #c0261f;
+  --stop: #c62a22;
+  --stop-ring: #f2c230;
+  --font: "Bahnschrift", "DIN Alternate", "DIN 2014", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #13171b;
+    --panel: #1c2228;
+    --sunken: #161b20;
+    --ink: #e2e7eb;
+    --muted: #8e99a4;
+    --line: #333d47;
+    --accent: #6ea2e6;
+    --accent-ink: #0d1824;
+    --ok: #5cbf6c;
+    --warn: #e5a33d;
+    --bad: #f05f55;
+    --stop: #d8372e;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.45 var(--font);
+  min-height: 100vh;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+[hidden] { display: none !important; }
+
+/* ---------- Instrument bar ---------- */
+.bar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 20px;
+  padding: 14px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.brand { line-height: 1.15; }
+.brand b { display: block; font-size: 20px; font-weight: 700; letter-spacing: .01em; }
+.brand span { color: var(--muted); font-size: 13px; }
+.readouts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  justify-self: start;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.readout {
+  padding: 6px 16px 7px;
+  min-width: 110px;
+  border-right: 1px solid var(--line);
+}
+.readout:last-child { border-right: 0; }
+.readout span { display: block; font-size: 12px; color: var(--muted); }
+.readout b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 19px;
+  font-weight: 600;
+  font-stretch: condensed;
+  white-space: nowrap;
+}
+.readout b::before {
+  content: "";
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.readout[data-tone=ok] b::before { background: var(--ok); }
+.readout[data-tone=warn] b::before { background: var(--warn); }
+.readout[data-tone=bad] b::before { background: var(--bad); }
+.readout[data-tone=bad] b { color: var(--bad); }
+.readout small { display: block; font-size: 12px; color: var(--muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.estop {
+  width: 76px; height: 76px;
+  border-radius: 50%;
+  border: 5px solid var(--stop-ring);
+  background: radial-gradient(circle at 35% 30%, #e8554c, var(--stop) 60%);
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: .04em;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #7a1712;
+}
+.estop:active { transform: translateY(2px); box-shadow: 0 1px 0 #7a1712; }
+.estop small { display: block; font-size: 10px; font-weight: 400; letter-spacing: 0; opacity: .85; }
+
+/* ---------- Job strip ---------- */
+.job {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 16px;
+  align-items: center;
+  padding: 10px 20px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.job-text b { font-size: 17px; font-weight: 600; margin-right: 10px; }
+.job-text span { color: var(--muted); }
+.job[data-state=running] .job-text b { color: var(--accent); }
+.job[data-state=paused] .job-text b { color: var(--warn); }
+.job[data-state=error] .job-text b, .job[data-state=stopped] .job-text b { color: var(--bad); }
+.job[data-state=done] .job-text b { color: var(--ok); }
+.progress { grid-column: 1 / -1; height: 4px; background: var(--sunken); border-radius: 2px; overflow: hidden; }
+.progress div { height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+.job[data-state=paused] .progress div { background: var(--warn); }
+.job[data-state=error] .progress div, .job[data-state=stopped] .progress div { background: var(--bad); }
+.job[data-state=done] .progress div { background: var(--ok); }
+.offline-note { color: var(--bad); font-weight: 600; }
+
+/* ---------- Tabs ---------- */
+nav.tabs { display: flex; gap: 4px; padding: 12px 20px 0; }
+nav.tabs button {
+  border: 1px solid transparent;
+  border-bottom: 0;
+  background: none;
+  padding: 8px 16px;
+  border-radius: 6px 6px 0 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+nav.tabs button[aria-selected=true] { background: var(--panel); border-color: var(--line); color: var(--ink); font-weight: 600; }
+main { padding: 0 20px 24px; }
+.tab { background: var(--panel); border: 1px solid var(--line); border-radius: 0 6px 6px 6px; padding: 16px; }
+
+.split { display: grid; grid-template-columns: 250px 1fr; gap: 20px; }
+.pane-head, .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; min-height: 36px; flex-wrap: wrap; }
+.actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.spacer { flex: 1; }
+
+/* ---------- Buttons and fields ---------- */
+button.btn, .tab button:not(.plain) {
+  padding: 7px 14px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  cursor: pointer;
+}
+.tab button:not(.plain):hover:not(:disabled) { border-color: var(--accent); }
+.tab button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.tab button.danger { color: var(--bad); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+input[type=text], input[type=number], select, textarea {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--sunken);
+}
+input[type=number] { width: 80px; }
+
+/* ---------- Recipe lists ---------- */
+.list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.list li + li { border-top: 1px solid var(--line); }
+.list button {
+  display: block; width: 100%; text-align: left;
+  padding: 9px 12px; border: 0; background: none; cursor: pointer; border-left: 3px solid transparent;
+}
+.list button:hover { background: var(--sunken); }
+.list button[aria-current] { background: var(--sunken); border-left-color: var(--accent); }
+.list b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.list small { color: var(--muted); }
+.list small.bad { color: var(--bad); }
+.empty { color: var(--muted); padding: 12px; }
+
+/* ---------- Run: step sequence ---------- */
+.sequence { margin: 0; padding: 0 0 0 0; list-style: none; counter-reset: s; max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: 5px; }
+.sequence li {
+  counter-increment: s;
+  display: grid; grid-template-columns: 44px 1fr;
+  padding: 5px 10px 5px 0;
+  font-family: var(--mono); font-size: 13.5px;
+  border-bottom: 1px solid var(--sunken);
+}
+.sequence li::before { content: counter(s); text-align: right; padding-right: 12px; color: var(--muted); font-family: var(--font); font-variant-numeric: tabular-nums; }
+.sequence li.done { color: var(--muted); }
+.sequence li.current { background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+.sequence li.current::before { color: var(--accent); }
+.job-paused .sequence li.current { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.problems { color: var(--bad); margin: 0 0 10px; }
+
+/* ---------- Editor ---------- */
+.name-field { display: flex; align-items: center; gap: 8px; }
+.name-field input { width: 240px; font-weight: 600; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.seg button.plain { border: 0; background: none; padding: 6px 12px; cursor: pointer; color: var(--muted); }
+.seg button.plain[aria-pressed=true] { background: var(--sunken); color: var(--ink); font-weight: 600; }
+.rows { list-style: none; margin: 0 0 10px; padding: 0; border: 1px solid var(--line); border-radius: 5px; }
+.rows:empty::after { content: "No steps yet. Add one below."; display: block; padding: 12px; color: var(--muted); }
+.row {
+  display: grid;
+  grid-template-columns: 34px 190px 1fr auto;
+  gap: 8px; align-items: center;
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--sunken);
+}
+.row:last-child { border-bottom: 0; }
+.row .idx { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row .args { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.row .args input[type=text] { flex: 1; min-width: 160px; }
+.row[data-cmd=comment] .args input { font-style: italic; background: none; border-style: dashed; }
+.row[data-cmd=comment] select { color: var(--muted); }
+.row[data-cmd=raw] .args input { font-family: var(--mono); }
+.row .unit { color: var(--muted); }
+.row-tools { display: flex; gap: 2px; }
+.row-tools button.plain { border: 0; background: none; width: 28px; height: 28px; border-radius: 4px; cursor: pointer; color: var(--muted); }
+.row-tools button.plain:hover { background: var(--sunken); color: var(--ink); }
+.row-error { grid-column: 2 / -1; margin: 0; color: var(--bad); font-size: 13px; }
+.row-error:empty { display: none; }
+.row.has-error { background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.palette { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.palette > span { color: var(--muted); margin-right: 4px; }
+textarea#ed-text { width: 100%; min-height: 380px; font-family: var(--mono); font-size: 13.5px; line-height: 1.6; resize: vertical; }
+.check { margin: 0 0 12px; }
+.check.ok { color: var(--ok); }
+.check.bad { color: var(--bad); }
+#ed-errors { margin: 0 0 12px; padding-left: 20px; color: var(--bad); }
+.dirty-mark { color: var(--warn); font-size: 13px; }
+
+/* ---------- Manual ---------- */
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; }
+.group { border: 1px solid var(--line); border-radius: 5px; padding: 12px 14px 14px; }
+.group h2 { margin-bottom: 10px; }
+.group.wide { grid-column: 1 / -1; }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btns input[type=text] { flex: 1; min-width: 220px; font-family: var(--mono); }
+.hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.robot-btn small { display: block; font-size: 11.5px; color: var(--muted); }
+.tab button.primary small { color: inherit; opacity: .8; }
+
+/* ---------- Logs ---------- */
+.log-panel { margin-top: 16px; }
+pre.log {
+  margin: 0;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 10px 12px;
+  font: 12.5px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  height: 300px;
+  overflow: auto;
+}
+#logs-view { height: 62vh; }
+.log .err { color: var(--bad); font-weight: 600; }
+.log .stop { color: var(--bad); }
+.log .step { color: var(--accent); }
+
+/* ---------- Notice ---------- */
+#notice {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 10px 16px; border-radius: 6px;
+  background: var(--ink); color: var(--panel);
+  box-shadow: 0 6px 24px rgba(0,0,0,.25);
+}
+#notice.bad { background: var(--bad); color: #fff; }
+
+@media (max-width: 860px) {
+  .bar { grid-template-columns: 1fr auto; }
+  .readouts { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; }
+  .readout { flex: 1; }
+  .split { grid-template-columns: 1fr; }
+  .row { grid-template-columns: 28px 1fr auto; }
+  .row .args { grid-column: 2 / -1; grid-row: 2; }
+  .row-tools { grid-column: 3; grid-row: 1; }
+  main, nav.tabs, .job, .bar { padding-left: 12px; padding-right: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress div { transition: none; }
+}
+/* ---------- MVP3 additions ---------- */
+.job .prompt-btns { display: flex; gap: 8px; }
+.job[data-state=waiting] .job-text b { color: var(--warn); }
+.job { position: sticky; top: 0; z-index: 5; background: var(--bg); }  /* prompts stay in view while scrolled */
+.job[data-state=waiting] { background: color-mix(in srgb, var(--warn) 14%, var(--bg)); }
+.job[data-state=waiting] .progress div { background: var(--warn); }
+.live { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; margin-top: 16px; }
+.live img { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #111; border-radius: 5px; display: block; }
+.live .pane-head { min-height: 0; }
+table.items { width: 100%; border-collapse: collapse; }
+table.items td { padding: 6px 4px; border-top: 1px solid var(--line); }
+table.items td:last-child { text-align: right; white-space: nowrap; }
+.muted { color: var(--muted); }
+.ok-text { color: var(--ok); } .bad-text { color: var(--bad); }
+label.inline { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 860px) { .live { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>GlasLab control</h1>
-  <nav><button id="nav-demo" onclick="show('demo')">Demos</button><button id="nav-debug" onclick="show('debug')">Debug panel</button></nav>
-  <span class="chip" id="c-cam">camera</span>
-  <span class="chip" id="c-int">camera calibration</span>
-  <span class="chip" id="c-he">hand-eye</span>
-  <span class="chip" id="c-job">idle</span>
-  <button class="act" style="margin-left:auto" title="git pull + restart (only when nothing is running)"
-          onclick="if (confirm('Pull the latest code from git and restart?')) post('update')">Update</button>
-  <button id="stop" onclick="post('stop')">STOP</button>
+
+<header class="bar">
+  <div class="brand"><b>GlassLab MVP3</b><span id="conn">Connecting…</span></div>
+  <div class="readouts" aria-live="polite">
+    <div class="readout" id="ro-mir"><span>MiR</span><b>–</b><small></small></div>
+    <div class="readout" id="ro-oven"><span>Oven door</span><b>–</b></div>
+    <div class="readout" id="ro-ur5"><span>UR5</span><b>–</b></div>
+    <div class="readout" id="ro-safety"><span>UR5 safety</span><b>–</b></div>
+    <div class="readout" id="ro-cam"><span>Camera</span><b>–</b><small></small></div>
+  </div>
+  <button class="estop" id="stop" title="Stop the MiR, the arm and the oven door (Esc)">STOP<small>Esc</small></button>
 </header>
 
-<main id="view-demo" hidden>
-  <section>
-    <div class="card">
-      <div class="row">
-        <select id="d-pick" onchange="loadDemo(this.value)"></select>
-        <button class="primary act" id="d-run" onclick="post('demo_run',{name:$('d-pick').value})">&#9654; Run demo</button>
-        <span id="d-result" class="mute"></span>
+<div class="job" id="job" data-state="idle">
+  <div class="job-text"><b id="job-title">Idle</b><span id="job-detail">Nothing is running.</span></div>
+  <div class="prompt-btns" id="prompt-btns" hidden>
+    <button class="btn primary" id="btn-next" style="background:var(--warn);border-color:var(--warn);color:#fff;font-weight:600">Continue</button>
+    <button class="btn" id="btn-done">Done</button>
+  </div>
+  <div class="progress"><div id="job-bar"></div></div>
+</div>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" data-tab="run" aria-selected="true">Run</button>
+  <button role="tab" data-tab="recipes" aria-selected="false">Recipes</button>
+  <button role="tab" data-tab="manual" aria-selected="false">Manual control</button>
+  <button role="tab" data-tab="setup" aria-selected="false">Setup</button>
+  <button role="tab" data-tab="logs" aria-selected="false">Logs</button>
+</nav>
+
+<main>
+  <!-- Run -->
+  <section class="tab" id="tab-run" role="tabpanel">
+    <div class="split">
+      <div>
+        <div class="pane-head"><h2>Recipes</h2></div>
+        <ul class="list" id="run-list"></ul>
       </div>
-      <ol class="steps" id="d-steps"></ol>
-    </div>
-    <div class="card idle" id="d-prompt">
-      <div id="d-msg"></div>
-      <div class="row">
-        <button class="primary" id="d-next" onclick="post('answer',{key:'next'})">Continue</button>
-        <button id="d-done" onclick="post('answer',{key:'done'})">Done</button>
+      <div>
+        <div class="detail-head">
+          <h2 id="run-title">Choose a recipe to run</h2>
+          <div class="actions"><button id="btn-run" class="primary" disabled>Run recipe</button></div>
+        </div>
+        <p class="problems" id="run-problems" hidden></p>
+        <ol class="sequence" id="run-steps"></ol>
       </div>
-    </div>
-    <div class="card">
-      <h2>Edit demos</h2>
-      <div class="row">
-        <input id="d-name" placeholder="demo name">
-        <button class="act" onclick="post('demo_save',{name:val('d-name'),recipe:$('d-text').value}).then(ok => ok && (want = val('d-name')))">Save</button>
-        <button class="act" onclick="loadDemo('')">New</button>
-        <button class="act" onclick="val('d-name') && del('demos', val('d-name'))">Delete</button>
-      </div>
-      <textarea id="d-text" rows="9" placeholder="mir go to oven1&#10;pick oven1&#10;mir go to table&#10;place spot"></textarea>
-      <div class="mute" id="d-help"></div>
     </div>
   </section>
-  <section>
-    <div class="card"><h2>System</h2><table id="d-state"></table></div>
-    <div class="card"><img id="d-cam" alt="wrist camera"></div>
-    <div class="card"><h2>Recent</h2><pre id="d-log"></pre></div>
+
+  <!-- Recipes -->
+  <section class="tab" id="tab-recipes" role="tabpanel" hidden>
+    <div class="split">
+      <div>
+        <div class="pane-head"><h2>Recipes</h2><button id="btn-new">New recipe</button></div>
+        <ul class="list" id="edit-list"></ul>
+      </div>
+      <div>
+        <div class="detail-head">
+          <label class="name-field">Name <input type="text" id="ed-name" maxlength="30" spellcheck="false" autocomplete="off"></label>
+          <span class="dirty-mark" id="ed-dirty" hidden>Unsaved changes</span>
+          <span class="spacer"></span>
+          <div class="seg" role="group" aria-label="Editor mode">
+            <button class="plain" data-mode="steps" aria-pressed="true">Steps</button>
+            <button class="plain" data-mode="text" aria-pressed="false">Text</button>
+          </div>
+        </div>
+        <div id="ed-steps-view">
+          <ol class="rows" id="ed-rows"></ol>
+          <div class="palette" id="palette"><span>Add step</span></div>
+        </div>
+        <div id="ed-text-view" hidden>
+          <textarea id="ed-text" spellcheck="false" aria-label="Recipe text"></textarea>
+        </div>
+        <p class="check" id="ed-check"></p>
+        <ul id="ed-errors" hidden></ul>
+        <div class="actions">
+          <button class="danger" id="ed-delete">Delete recipe</button>
+          <span class="spacer"></span>
+          <button id="ed-revert">Discard changes</button>
+          <button class="primary" id="ed-save">Save recipe</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Manual -->
+  <section class="tab" id="tab-manual" role="tabpanel" hidden>
+    <div class="controls">
+      <div class="group">
+        <h2>MiR</h2>
+        <div class="btns">
+          <select id="man-mission" aria-label="MiR mission"></select>
+          <button class="man" id="man-go">Go</button>
+          <button id="man-mir-pause">Pause</button>
+          <button id="man-mir-resume">Continue</button>
+        </div>
+        <p class="hint">Missions are made in the MiR web interface. Go tucks the arm in (home) first.</p>
+      </div>
+      <div class="group">
+        <h2>Arm</h2>
+        <div class="btns">
+          <button class="man" data-line="home">Home</button>
+          <button class="man" id="man-search">Search pose</button>
+          <button class="man" data-line="gripper open">Open gripper</button>
+          <button class="man" data-line="gripper close">Close gripper</button>
+        </div>
+      </div>
+      <div class="group">
+        <h2>Oven door</h2>
+        <div class="btns">
+          <button class="man" data-line="door open">Open door</button>
+          <button class="man" data-line="door close">Close door</button>
+        </div>
+        <p class="hint">Make sure the arm is out of the oven before closing the door.</p>
+      </div>
+      <div class="group wide">
+        <h2>Targets</h2>
+        <table class="items" id="man-targets"></table>
+      </div>
+      <div class="group wide">
+        <h2>Command</h2>
+        <form class="btns" id="man-form">
+          <input type="text" id="man-line" placeholder="pick slot1" spellcheck="false" autocomplete="off" aria-label="Command">
+          <button class="man primary" type="submit">Send command</button>
+        </form>
+        <p class="hint">Any recipe command works here: mir go to oven1, pick oven1, place slot2, home, door open, wait 10s, say note.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Setup -->
+  <section class="tab" id="tab-setup" role="tabpanel" hidden>
+    <div class="controls">
+      <div class="group">
+        <h2>1. Calibration</h2>
+        <p id="calib-state"></p>
+        <div class="btns">
+          <button class="man" data-setup="intrinsics">Camera calibration</button>
+          <button class="man" data-setup="handeye">Hand-eye calibration</button>
+        </div>
+        <p class="hint">Both use the chessboard. Camera: hold it in view, ~20 captures (error &lt; 0.5 px). Hand-eye: board fixed
+          on the MiR; the arm moves by itself from the saved <b>board_view</b> pose (asked for the first time; delete
+          that pose to set a new one). Redo hand-eye if the camera mount moves.</p>
+      </div>
+      <div class="group">
+        <h2>2. Poses</h2>
+        <div class="btns">
+          <button class="man" data-pose="home">Set home</button>
+          <button class="man" data-pose="search">Set search pose</button>
+          <input type="text" id="pose-name" placeholder="other pose" style="width:9em">
+          <button class="man" id="pose-save">Save</button>
+        </div>
+        <p class="hint"><b>home</b>: tucked in over the platform, the MiR only drives with the arm here.
+          <b>search</b>: one general view out over the side of the MiR, used to find every station's tag.</p>
+        <table class="items" id="poses"></table>
+      </div>
+      <div class="group wide">
+        <h2>3. Teach a target</h2>
+        <div class="btns">
+          <input type="text" id="t-name" placeholder="name, e.g. oven1" style="width:12em">
+          <select id="t-kind" aria-label="Kind">
+            <option value="station">Station (found by its tag)</option>
+            <option value="slot">Slot on the MiR (no tag)</option>
+          </select>
+          <label class="inline" id="t-tag-box">Tag <input type="number" id="t-tag" min="0" max="49" value="1"></label>
+          <label class="inline" id="t-door-box"><input type="checkbox" id="t-door"> Door control (the oven in config.py)</label>
+          <button class="man primary" id="t-teach">Teach</button>
+        </div>
+        <p class="hint" id="t-hint"></p>
+        <table class="items" id="targets"></table>
+      </div>
+      <div class="group">
+        <h2>Software</h2>
+        <div class="btns"><button class="man" id="btn-update">Update from git</button></div>
+        <p class="hint">Pulls the latest code from git and restarts. Taught poses, recipes and logs stay
+          (they live in ~/glaslab-data on the NUC).</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Logs -->
+  <section class="tab" id="tab-logs" role="tabpanel" hidden>
+    <div class="split">
+      <div>
+        <div class="pane-head"><h2>Log files</h2><button id="logs-refresh">Refresh</button></div>
+        <ul class="list" id="logs-list"></ul>
+      </div>
+      <div>
+        <div class="detail-head"><h2 id="logs-title">Choose a log file</h2></div>
+        <pre class="log" id="logs-view"></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="live" id="live">
+    <div>
+      <div class="pane-head"><h2>Wrist camera</h2><span class="muted" id="cam-tags"></span></div>
+      <img id="cam" alt="Wrist camera">
+    </div>
+    <div>
+      <div class="pane-head"><h2>Live log</h2><button class="btn" id="log-clear">Clear view</button></div>
+      <pre class="log" id="log" aria-live="polite"></pre>
+    </div>
   </section>
 </main>
 
-<main id="view-debug">
-  <section>
-    <div class="card"><img id="cam" alt="wrist camera"><div class="mute" id="tags" style="margin-top:6px"></div></div>
-    <div class="card idle" id="prompt">
-      <div id="msg"></div>
-      <div class="row">
-        <button class="primary" id="next" onclick="post('answer',{key:'next'})">Continue</button>
-        <button id="done" onclick="post('answer',{key:'done'})">Done</button>
-      </div>
-    </div>
-    <div class="card"><h2>Log</h2><pre id="log"></pre></div>
-  </section>
-
-  <section>
-    <div class="card">
-      <h2>Calibration</h2>
-      <div class="row">
-        <button class="act" onclick="post('intrinsics')">Camera calibration</button>
-        <button class="act" onclick="post('handeye')">Hand-eye (manual)</button>
-        <button class="act" onclick="post('auto_handeye')">Hand-eye (automatic)</button>
-      </div>
-      <div class="mute">All use the chessboard. Automatic: board fixed on the MiR, the arm moves by itself from the
-        saved <b>board_view</b> pose (asked for the first time; delete it to set a new one). Redo hand-eye if the
-        camera mount moves.</div>
-    </div>
-
-    <div class="card">
-      <h2>Targets</h2>
-      <div class="row">
-        <button class="act" onclick="post('save_pose',{name:'search'})">Set search pose</button>
-        <button class="act" onclick="post('search')">Go to search pose</button>
-        <span class="mute" id="search-state"></span>
-      </div>
-      <div class="row">
-        <input id="t-name" placeholder="name, e.g. oven1">
-        <input id="t-tag" class="num" type="number" min="0" max="49" placeholder="tag">
-        <select id="t-oven" title="oven whose door opens after the close view"><option value="">no oven</option></select>
-        <button class="act" onclick="post('teach',{name:val('t-name'),tag:+val('t-tag'),oven:$('t-oven').value})">Teach</button>
-      </div>
-      <div class="mute">Park the MiR so the tag is in view from the general search pose. <b>Check</b> shows how it's
-        parked compared with when the target was taught. Teach starts at the search pose, then asks for: close
-        view, (oven: clear pose, door opens), waypoints in (Done when finished), approach above the spot, grasp.</div>
-      <table id="targets"></table>
-    </div>
-
-    <div class="card">
-      <h2>MiR</h2>
-      <div class="row" id="mir-state"></div>
-      <div class="row">
-        <select id="mir-mission"></select>
-        <button class="act" onclick="post('mir_go',{mission:$('mir-mission').value})">Go</button>
-        <button onclick="post('mir_pause')">Pause</button>
-        <button onclick="post('mir_resume')">Continue</button>
-      </div>
-      <div class="mute">Missions are made in the MiR web interface (e.g. "go to oven1"). Go tucks the arm in (home) first.</div>
-    </div>
-
-    <div class="card">
-      <h2>Ovens</h2>
-      <table id="ovens"></table>
-      <div class="mute">Make sure the arm is out of the oven before closing a door.</div>
-    </div>
-
-    <div class="card">
-      <h2>Arm</h2>
-      <div class="row">
-        <button class="act" onclick="post('home')">Go home</button>
-        <button class="act" onclick="post('grip',{close:false})">Open gripper</button>
-        <button class="act" onclick="post('grip',{close:true})">Close gripper</button>
-      </div>
-      <div class="row">
-        <input id="p-name" value="home">
-        <button class="act" onclick="post('save_pose',{name:val('p-name')})">Save pose</button>
-      </div>
-      <div class="mute" id="poses"></div>
-    </div>
-  </section>
-</main>
+<div id="notice" role="status" hidden></div>
 
 <script>
-const $ = id => document.getElementById(id);
-const val = id => $(id).value.trim();
+"use strict";
+const $ = (s) => document.querySelector(s);
+const NAME_RE = /^[A-Za-z0-9_-]{1,30}$/;
+const TYPES = {
+  mir: "MiR mission", pick: "Pick", place: "Place", home: "Arm home", gripper: "Gripper", door: "Oven door",
+  wait: "Wait", pause: "Pause for operator", say: "Log note", status: "Log status", comment: "Comment", raw: "Raw line",
+};
+const PALETTE = ["mir", "pick", "place", "home", "gripper", "door", "wait", "pause", "say", "comment"];
 
-async function post(action, data = {}) {
-  const r = await fetch('/api/' + action, {method: 'POST', body: JSON.stringify(data)});
-  if (!r.ok) alert((await r.json()).error);
-  refresh();
-  return r.ok;
-}
+let recipes = [];
+let logSeq = 0;
+let last = { busy: false, job: null, targets: [], poses: [], hardware: { missions: [] } };
+let runSelected = null, runDetail = null, seqKey = "";
 
-// ---- views: one camera stream at a time, the last view is remembered ----
-function show(view) {
-  for (const v of ['demo', 'debug']) {
-    $('view-' + v).hidden = v !== view;
-    $('nav-' + v).className = v === view ? 'on' : '';
+// ---------- helpers ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  let value;
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") el.className = v;
+    else if (k === "value") value = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, "");
+    else if (v !== false && v != null) el.setAttribute(k, v);
   }
-  $('cam').src = view === 'debug' ? '/stream' : '';
-  $('d-cam').src = view === 'demo' ? '/stream' : '';
-  try { localStorage.setItem('view', view); } catch {}
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c);
+  if (value !== undefined) el.value = value;
+  return el;
 }
-
-// ---- demos ----
-let want = null, demos = [];
-function loadDemo(name) {
-  const d = demos.find(x => x.name === name);
-  $('d-name').value = d ? d.name : '';
-  $('d-text').value = d ? d.recipe : '';
-  $('d-pick').value = name;
-}
-const stepLines = text => text.split('\n').map(l => l.split('#')[0].trim()).filter(Boolean);
-
-function renderDemo(s) {
-  demos = s.demos;
-  const pick = $('d-pick'), names = demos.map(d => d.name).join('\n');
-  if (pick.dataset.names !== names) {
-    const keep = want || pick.value;
-    pick.dataset.names = names;
-    pick.innerHTML = demos.length ? demos.map(d => `<option>${esc(d.name)}</option>`).join('') : '<option value="">no demos yet</option>';
-    if (demos.some(d => d.name === keep)) pick.value = keep;
-    if (want || !$('d-text').value) loadDemo(pick.value);
-    want = null;
+async function api(method, path, body) {
+  const opts = { method };
+  if (body !== undefined) {
+    opts.headers = { "Content-Type": "application/json" };
+    opts.body = JSON.stringify(body);
   }
-  const shown = s.demo && demos.find(d => d.name === s.demo) || demos.find(d => d.name === pick.value);
-  const lines = shown ? stepLines(shown.recipe) : [];
-  const mine = shown && s.demo === shown.name, failed = mine && s.result.startsWith('failed');
-  $('d-steps').innerHTML = lines.map((l, i) => {
-    let cls = '', mark = (i + 1) + '';
-    if (mine && s.step != null) {
-      if (i < s.step || s.result === 'finished') { cls = 'done'; mark = '&#10003;'; }
-      else if (i === s.step) { cls = failed ? 'fail' : 'now'; mark = failed ? '&#10007;' : '&#9654;'; }
+  const r = await fetch("/api/" + path, opts);
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(data.error || `Request failed (HTTP ${r.status})`);
+  return data;
+}
+async function post(path, body) {
+  try { await api("POST", path, body || {}); poll(true); return true; }
+  catch (e) { notice(e.message, true); return false; }
+}
+let noticeTimer;
+function notice(msg, bad) {
+  const n = $("#notice");
+  n.textContent = msg;
+  n.className = bad ? "bad" : "";
+  n.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => (n.hidden = true), bad ? 7000 : 3500);
+}
+function fmtTime(s) {
+  s = Math.max(0, Math.round(s));
+  const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  const p = (x) => String(x).padStart(2, "0");
+  return hh ? `${hh}:${p(mm)}:${p(ss)}` : `${mm}:${p(ss)}`;
+}
+function fmtDate(t) {
+  return new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function fillSelect(sel, values, empty) {
+  const key = values.join("\n");
+  if (sel.dataset.key === key) return;
+  const keep = sel.value;
+  sel.dataset.key = key;
+  sel.textContent = "";
+  if (!values.length) sel.append(h("option", { value: "" }, empty));
+  for (const v of values) sel.append(h("option", { value: v }, v));
+  if (values.includes(keep)) sel.value = keep;
+}
+
+// ---------- tabs ----------
+let tab = "run";
+function showTab(name) {
+  tab = name;
+  document.querySelectorAll("nav.tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => (t.hidden = t.id !== "tab-" + name));
+  const live = name !== "recipes" && name !== "logs";
+  $("#live").hidden = !live;
+  const src = live ? "/stream" : "";          // one camera stream, only while it is on screen
+  if ($("#cam").getAttribute("src") !== src) $("#cam").setAttribute("src", src);
+  if (name === "logs") loadLogList();
+  if (name === "run" || name === "recipes") loadRecipes();
+  try { localStorage.setItem("tab", name); } catch (e) {}
+}
+document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// ---------- STOP and prompts ----------
+async function stopAll() {
+  try { await api("POST", "stop"); notice("Stop sent to the MiR, the arm and the oven door."); }
+  catch (e) { notice("Could not reach the NUC: " + e.message, true); }
+}
+$("#stop").addEventListener("click", stopAll);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") stopAll(); });
+$("#btn-next").addEventListener("click", () => post("answer", { key: "next" }));
+$("#btn-done").addEventListener("click", () => post("answer", { key: "done" }));
+
+// ---------- state polling ----------
+const TONE_OK = new Set(["open", "closed", "ready", "executing", "running", "normal", "ok"]);
+const TONE_BAD = /offline|error|fault|protective|violation|emergency|power_off|no_controller|unknown|no camera/;
+function setReadout(id, value, sub, title) {
+  const el = $("#" + id);
+  const v = (value == null ? "–" : value).toString();
+  const low = v.toLowerCase();
+  el.dataset.tone = TONE_BAD.test(low) ? "bad" : TONE_OK.has(low) ? "ok" : v === "–" ? "" : "warn";
+  el.querySelector("b").textContent = v;
+  if (sub !== undefined) el.querySelector("small").textContent = sub;
+  el.title = title || "";
+}
+function renderHardware(s) {
+  const hw = s.hardware, m = hw.mir, o = hw.oven, u = hw.ur5;
+  if (!m) setReadout("ro-mir", "–", "");
+  else if (m.error) setReadout("ro-mir", "offline", "", m.error);
+  else setReadout("ro-mir", (m.state || "?").toLowerCase(), (m.battery != null ? Math.round(m.battery) + "%" : "") + (m.mission ? " · " + m.mission : ""));
+  if (!o) setReadout("ro-oven", "–");
+  else if (o.error) setReadout("ro-oven", "offline", undefined, o.error);
+  else setReadout("ro-oven", o);
+  if (!u) { setReadout("ro-ur5", "–"); setReadout("ro-safety", "–"); }
+  else if (u.error) { setReadout("ro-ur5", "offline", undefined, u.error); setReadout("ro-safety", "offline", undefined, u.error); }
+  else { setReadout("ro-ur5", u.mode); setReadout("ro-safety", u.safety); }
+  setReadout("ro-cam", s.camera ? "ok" : "no camera", s.tags_seen.length ? "tags " + s.tags_seen.join(", ") : "no tags");
+  $("#cam-tags").textContent = s.camera ? "Tags in view: " + (s.tags_seen.join(", ") || "none") : "";
+}
+function renderJob(s) {
+  const j = s.job;
+  let title = "Idle", detail = "Nothing is running.", pct = 0, state = "idle";
+  if (j) {
+    state = j.state;
+    const what = j.kind === "recipe" ? j.name : j.kind === "command" ? `manual: ${j.name}` : j.name;
+    const took = j.ended ? ` in ${fmtTime(j.ended - j.started)}` : "";
+    if (j.state === "running") {
+      title = `Running ${what}`;
+      detail = j.kind === "recipe" && j.step ? `Step ${j.step} of ${j.total}` : "";
+      if (j.wait_left != null) detail += `${detail ? ", " : ""}waiting ${fmtTime(j.wait_left)} more`;
+    } else if (j.state === "waiting") {
+      title = j.prompt;
+      detail = `${what}${j.kind === "recipe" && j.step ? `, step ${j.step} of ${j.total}` : ""}. Continue when ready (Done ends a loop).`;
+    } else if (j.state === "done") {
+      title = `Finished ${what}`; detail = `Completed${took}.`;
+    } else if (j.state === "stopped") {
+      title = `Stopped ${what}`; detail = "Stopped by operator.";
+    } else if (j.state === "error") {
+      title = `Failed ${what}`; detail = j.message;
     }
-    return `<li class="${cls}"><span class="mark">${mark}</span><span>${esc(l)}</span></li>`;
-  }).join('') || '<li class="mute">Pick a demo, or write one below.</li>';
-  $('d-result').textContent = !mine ? '' : s.job ? 'running…' : s.result === 'finished' ? 'finished' : failed ? s.result : '';
-  $('d-run').disabled = !!s.job || !demos.length;
-  $('d-prompt').className = 'card' + (s.waiting ? '' : ' idle');
-  $('d-prompt').hidden = !s.waiting;
-  $('d-msg').textContent = s.msg;
-  const m = s.mir;
-  const rows = [['MiR', `${esc(m.state)}${m.battery != null ? ' · ' + Math.round(m.battery) + '%' : ''}${m.mission ? ' · ' + esc(m.mission) : ''}`],
-                ...s.ovens.map(o => [esc(o.name), 'door ' + esc(o.door)]),
-                ['Arm', s.job ? esc(s.job) : 'idle'],
-                ['Camera', s.camera ? 'tags in view: ' + (s.tags_seen.join(', ') || 'none') : 'no camera']];
-  $('d-state').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
-  const log = s.log.slice(-8).join('\n');
-  if ($('d-log').textContent !== log) { $('d-log').textContent = log; $('d-log').scrollTop = 1e9; }
-  $('d-help').innerHTML = 'One per line: <b>mir</b> &lt;mission&gt; · <b>pick</b> / <b>place</b> &lt;target&gt; · <b>door open</b> / <b>close</b> &lt;oven&gt; · <b>home</b> · <b>wait</b> &lt;seconds&gt; · # comment<br>'
-    + 'Targets: ' + (s.targets.map(t => esc(t.name)).join(', ') || 'none') + ' · Missions: ' + (m.missions.map(esc).join(', ') || 'MiR not reachable')
-    + ' · Ovens: ' + (s.ovens.map(o => esc(o.name)).join(', ') || 'none');
+    if (j.kind === "recipe") pct = j.state === "done" ? 100 : j.total ? ((j.step - (j.ended ? 0 : 0.5)) / j.total) * 100 : 0;
+    else pct = j.ended ? 100 : 50;
+  }
+  $("#job").dataset.state = state;
+  $("#job-title").textContent = title;
+  $("#job-detail").textContent = detail;
+  $("#job-bar").style.width = Math.max(0, Math.min(100, pct)) + "%";
+  $("#prompt-btns").hidden = state !== "waiting";
+  document.querySelectorAll("button.man").forEach((b) => (b.disabled = s.busy));
+  updateRunButtons();
+}
+function appendLog(lines) {
+  if (!lines.length) return;
+  const pre = $("#log");
+  const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  for (const l of lines) {
+    const span = h("span", {}, l.text + "\n");
+    if (/ERROR|FAILED/.test(l.text)) span.className = "err";
+    else if (/STOP/.test(l.text)) span.className = "stop";
+    else if (/\[\d+\/\d+\]|==/.test(l.text)) span.className = "step";
+    pre.append(span);
+  }
+  while (pre.childNodes.length > 1500) pre.firstChild.remove();
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+$("#log-clear").addEventListener("click", () => ($("#log").textContent = ""));
+
+let pollTimer;
+async function poll(once) {
+  clearTimeout(pollTimer);
+  try {
+    const s = await api("GET", `state?since=${logSeq}`);
+    if (s.log_seq < logSeq) { logSeq = 0; $("#log").textContent = ""; }   // server restarted
+    else { appendLog(s.log); logSeq = s.log_seq; }
+    $("#conn").textContent = "NUC connected";
+    $("#conn").className = "";
+    const jobChanged = JSON.stringify([last.job && last.job.state, last.job && last.job.name]) !==
+                       JSON.stringify([s.job && s.job.state, s.job && s.job.name]);
+    last = s;
+    renderHardware(s);
+    renderJob(s);
+    renderSequence();
+    renderSetup(s);
+    if (jobChanged && s.job && ["done", "error", "stopped"].includes(s.job.state)) loadRecipes();
+  } catch (e) {
+    $("#conn").textContent = "No connection to the NUC (restarting after an update?)";
+    $("#conn").className = "offline-note";
+  } finally {
+    pollTimer = setTimeout(poll, 700);
+  }
 }
 
+// ---------- recipes (shared lists) ----------
+async function loadRecipes() {
+  try { recipes = await api("GET", "recipes"); } catch (e) { notice(e.message, true); return; }
+  renderList($("#run-list"), runSelected, selectRun);
+  renderList($("#edit-list"), ed.original, (name) => openRecipe(name));
+  if (runSelected && !recipes.some((r) => r.name === runSelected)) { runSelected = null; runDetail = null; renderSequence(); }
+  else if (runSelected) selectRun(runSelected);   // problems can change with taught targets / MiR missions
+}
+function renderList(ul, current, onPick) {
+  ul.textContent = "";
+  if (!recipes.length) { ul.append(h("li", { class: "empty" }, "No recipes yet. Make one in the Recipes tab.")); return; }
+  for (const r of recipes) {
+    const meta = r.errors.length
+      ? h("small", { class: "bad" }, `${r.errors.length} problem${r.errors.length > 1 ? "s" : ""}`)
+      : h("small", {}, `${r.steps} steps, edited ${fmtDate(r.modified)}`);
+    ul.append(h("li", {}, h("button", { class: "plain", "aria-current": r.name === current, onclick: () => onPick(r.name) }, h("b", {}, r.name), meta)));
+  }
+}
+
+// ---------- run tab ----------
+async function selectRun(name) {
+  runSelected = name;
+  renderList($("#run-list"), runSelected, selectRun);
+  try { runDetail = await api("GET", "recipes/" + encodeURIComponent(name)); }
+  catch (e) { notice(e.message, true); runDetail = null; }
+  seqKey = "";
+  renderSequence();
+  updateRunButtons();
+}
+function activeRecipeJob() {
+  const j = last.job;
+  return j && j.kind === "recipe" && !j.ended ? j : null;
+}
+function renderSequence() {
+  const j = activeRecipeJob();
+  let title, steps, current = 0, problems = [];
+  if (j) { title = `Running ${j.name}`; steps = j.steps; current = j.step; }
+  else if (runDetail) { title = runDetail.name; steps = runDetail.step_list; problems = runDetail.errors; }
+  else { title = "Choose a recipe to run"; steps = []; }
+  const key = JSON.stringify([title, current, j && j.state, steps.length, problems]);
+  if (key === seqKey) return;
+  seqKey = key;
+  $("#run-title").textContent = title;
+  const p = $("#run-problems");
+  p.hidden = !problems.length;
+  p.textContent = problems.map((e) => (e.line ? `Line ${e.line}: ${e.message}` : e.message)).join("  ") +
+    (problems.length ? ". Fix this before running." : "");
+  const ol = $("#run-steps");
+  ol.textContent = "";
+  steps.forEach((s, i) => {
+    const cls = i + 1 < current ? "done" : i + 1 === current ? "current" : "";
+    ol.append(h("li", { class: cls, title: `Line ${s.line} in the file` }, s.text));
+  });
+  const cur = ol.querySelector(".current");
+  if (cur) cur.scrollIntoView({ block: "nearest" });
+}
+function updateRunButtons() {
+  $("#btn-run").disabled = !(runDetail && !runDetail.errors.length && !last.busy);
+}
+$("#btn-run").addEventListener("click", () => {
+  if (runDetail && confirm(`Run ${runDetail.name} on the MiR and the robot?`)) post("run", { name: runDetail.name });
+});
+
+// ---------- editor ----------
+const ed = { original: null, rows: [], dirty: false, mode: "steps", errors: [], savedText: "" };
+const targetNames = () => last.targets.map((t) => t.name);
+
+function defaults(cmd) {
+  return {
+    mir: { a: last.hardware.missions[0] || "" }, pick: { a: targetNames()[0] || "" }, place: { a: targetNames()[0] || "" },
+    gripper: { a: "open" }, door: { a: "open" }, wait: { a: 30, b: "s" },
+    pause: { a: "" }, say: { a: "" }, comment: { a: "" }, raw: { a: "" }, home: {}, status: {},
+  }[cmd] || {};
+}
+function lineToRow(line) {
+  const t = line.trim();
+  if (!t) return { cmd: "comment", a: "", blank: true };
+  if (t.startsWith("#")) return { cmd: "comment", a: t.replace(/^#\s?/, "") };
+  if (t.includes("#")) return { cmd: "raw", a: t };
+  const w = t.split(/\s+/), c = w[0].toLowerCase(), rest = t.slice(w[0].length).trim();
+  const lw = w.map((x) => x.toLowerCase());
+  if (c === "mir" && rest) return { cmd: "mir", a: rest };
+  if ((c === "pick" || c === "place") && w.length === 2) return { cmd: c, a: w[1] };
+  if ((c === "gripper" || c === "door") && w.length === 2 && ["open", "close"].includes(lw[1])) return { cmd: c, a: lw[1] };
+  if (c === "wait" && w.length === 2) {
+    const m = lw[1].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/);
+    if (m) return { cmd: "wait", a: +m[1], b: m[2] === "min" ? "m" : m[2] || "s" };
+  }
+  if (c === "pause" || c === "say") return { cmd: c, a: rest };
+  if ((c === "home" || c === "status") && w.length === 1) return { cmd: c };
+  return { cmd: "raw", a: t };
+}
+function rowToLine(r) {
+  switch (r.cmd) {
+    case "mir": case "pick": case "place": case "gripper": case "door": return `${r.cmd} ${r.a}`;
+    case "wait": return `wait ${r.a}${r.b}`;
+    case "pause": case "say": return `${r.cmd} ${r.a || ""}`.trim();
+    case "comment": return r.a ? `# ${r.a}` : "";
+    case "raw": return r.a || "";
+    default: return r.cmd;
+  }
+}
+function currentText() {
+  return ed.mode === "text" ? $("#ed-text").value : ed.rows.map(rowToLine).join("\n");
+}
+function textToRows(text) {
+  return text.replace(/\s+$/, "").split("\n").filter((l, i, a) => !(a.length === 1 && !l.trim())).map(lineToRow);
+}
+function selectEl(options, value, onchange) {
+  return h("select", { value, onchange }, Object.entries(options).map(([v, label]) => h("option", { value: v }, label)));
+}
+function choices(names, current) {
+  const o = {};
+  for (const n of names) o[n] = n;
+  if (current && !(current in o)) o[current] = `${current} (unknown)`;
+  if (!Object.keys(o).length) o[""] = "(none yet)";
+  return o;
+}
+function argWidgets(r) {
+  const set = (k, num) => (e) => { r[k] = num ? Number(e.target.value) : e.target.value; changed(); };
+  switch (r.cmd) {
+    case "mir": return [selectEl(choices(last.hardware.missions, r.a), r.a, set("a"))];
+    case "pick": case "place": return [selectEl(choices(targetNames(), r.a), r.a, set("a"))];
+    case "gripper": case "door": return [selectEl({ open: "Open", close: "Close" }, r.a, set("a"))];
+    case "wait": return [h("input", { type: "number", min: 0, step: "any", value: r.a, oninput: set("a", true), "aria-label": "Duration" }),
+      selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.b, set("b"))];
+    case "pause": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Message shown to the operator" })];
+    case "say": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Note written to the log" })];
+    case "comment": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Comment, not run (empty = blank line)" })];
+    case "raw": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Any recipe line" })];
+    case "home": return [h("span", { class: "unit" }, "Arm to the home pose")];
+    default: return [h("span", { class: "unit" }, "Writes MiR and oven status to the log")];
+  }
+}
+function renderRows() {
+  const ol = $("#ed-rows");
+  ol.textContent = "";
+  ed.rows.forEach((r, i) => {
+    const move = (d) => () => {
+      const j = i + d;
+      if (j < 0 || j >= ed.rows.length) return;
+      [ed.rows[i], ed.rows[j]] = [ed.rows[j], ed.rows[i]];
+      renderRows(); changed();
+    };
+    ol.append(h("li", { class: "row", "data-cmd": r.cmd },
+      h("span", { class: "idx" }, String(i + 1)),
+      selectEl(TYPES, r.cmd, (e) => { ed.rows[i] = { cmd: e.target.value, ...defaults(e.target.value) }; renderRows(); changed(); }),
+      h("div", { class: "args" }, argWidgets(r)),
+      h("div", { class: "row-tools" },
+        h("button", { class: "plain", title: "Move up", "aria-label": "Move up", onclick: move(-1) }, "↑"),
+        h("button", { class: "plain", title: "Move down", "aria-label": "Move down", onclick: move(1) }, "↓"),
+        h("button", { class: "plain", title: "Remove step", "aria-label": "Remove step", onclick: () => { ed.rows.splice(i, 1); renderRows(); changed(); } }, "✕")),
+      h("p", { class: "row-error" })));
+  });
+  showErrors();
+}
+for (const cmd of PALETTE) {
+  $("#palette").append(h("button", { onclick: () => {
+    ed.rows.push({ cmd, ...defaults(cmd) });
+    renderRows(); changed();
+    const lastRow = $("#ed-rows").lastElementChild;
+    if (lastRow) { lastRow.scrollIntoView({ block: "nearest" }); const f = lastRow.querySelector(".args input, .args select"); if (f) f.focus(); }
+  } }, TYPES[cmd]));
+}
+
+let validateTimer;
+function changed() {
+  ed.dirty = currentText() !== ed.savedText || $("#ed-name").value.trim() !== (ed.original || "");
+  $("#ed-dirty").hidden = !ed.dirty;
+  clearTimeout(validateTimer);
+  validateTimer = setTimeout(validate, 250);
+}
+async function validate() {
+  try {
+    const res = await api("POST", "validate", { text: currentText() });
+    ed.errors = res.errors;
+    ed.steps = res.steps;
+  } catch (e) { ed.errors = [{ line: 0, message: e.message }]; }
+  showErrors();
+}
+function showErrors() {
+  const byLine = {};
+  for (const e of ed.errors) byLine[e.line] = e.message;
+  document.querySelectorAll("#ed-rows .row").forEach((li, i) => {
+    const msg = byLine[i + 1] || "";
+    li.querySelector(".row-error").textContent = msg;
+    li.classList.toggle("has-error", !!msg);
+  });
+  const check = $("#ed-check");
+  if (ed.errors.length) {
+    check.className = "check bad";
+    check.textContent = `${ed.errors.length} problem${ed.errors.length > 1 ? "s" : ""} to fix before this recipe can run.`;
+  } else {
+    check.className = "check ok";
+    check.textContent = `Ready to run: ${ed.steps || 0} steps.`;
+  }
+  const ul = $("#ed-errors");
+  ul.hidden = ed.mode !== "text" || !ed.errors.length;
+  ul.textContent = "";
+  for (const e of ed.errors) ul.append(h("li", {}, e.line ? `Line ${e.line}: ${e.message}` : e.message));
+}
+function setMode(mode) {
+  if (mode === ed.mode) return;
+  if (mode === "text") $("#ed-text").value = ed.rows.map(rowToLine).join("\n");
+  else ed.rows = textToRows($("#ed-text").value);
+  ed.mode = mode;
+  document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+  $("#ed-steps-view").hidden = mode !== "steps";
+  $("#ed-text-view").hidden = mode !== "text";
+  if (mode === "steps") renderRows();
+  showErrors();
+}
+document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+$("#ed-text").addEventListener("input", changed);
+$("#ed-name").addEventListener("input", changed);
+
+function loadIntoEditor(name, text) {
+  ed.original = name;
+  ed.savedText = text;
+  ed.rows = textToRows(text);
+  ed.errors = [];
+  $("#ed-name").value = name || "";
+  $("#ed-text").value = text;
+  $("#ed-delete").disabled = !name;
+  if (ed.mode === "steps") renderRows();
+  ed.savedText = currentText();   // normalised form, so a fresh load is not "dirty"
+  changed();
+  validate();
+  renderList($("#edit-list"), ed.original, (n) => openRecipe(n));
+}
+function confirmDiscard() {
+  return !ed.dirty || confirm("Discard unsaved changes to this recipe?");
+}
+async function openRecipe(name) {
+  if (name === ed.original || !confirmDiscard()) return;
+  try {
+    const r = await api("GET", "recipes/" + encodeURIComponent(name));
+    loadIntoEditor(r.name, r.text.replace(/\s+$/, ""));
+  } catch (e) { notice(e.message, true); }
+}
+$("#btn-new").addEventListener("click", () => {
+  if (!confirmDiscard()) return;
+  let n = 1, name = "new_recipe";
+  while (recipes.some((r) => r.name === name)) name = `new_recipe_${++n}`;
+  loadIntoEditor(null, "");
+  ed.rows = [{ cmd: "mir", ...defaults("mir") }];
+  $("#ed-name").value = name;
+  if (ed.mode === "text") $("#ed-text").value = currentText();
+  renderRows(); changed();
+  $("#ed-name").focus(); $("#ed-name").select();
+});
+$("#ed-revert").addEventListener("click", async () => {
+  if (!ed.dirty) return;
+  if (!confirm("Discard unsaved changes?")) return;
+  if (ed.original) { ed.dirty = false; const n = ed.original; ed.original = null; await openRecipe(n); }
+  else loadIntoEditor(null, "");
+});
+$("#ed-save").addEventListener("click", async () => {
+  const name = $("#ed-name").value.trim();
+  if (!NAME_RE.test(name)) { notice("Use letters, numbers, - and _ in the name (no spaces).", true); $("#ed-name").focus(); return; }
+  const text = currentText();
+  const renamed = ed.original && ed.original !== name;
+  try {
+    await api("PUT", "recipes/" + encodeURIComponent(name), { text, create: !ed.original || renamed });
+    if (renamed) await api("DELETE", "recipes/" + encodeURIComponent(ed.original));
+    ed.original = name;
+    ed.savedText = text;
+    $("#ed-delete").disabled = false;
+    changed();
+    notice(ed.errors.length ? `Saved ${name}. It has problems and can't run yet.` : `Saved ${name}.`);
+    await loadRecipes();
+  } catch (e) { notice(e.message, true); }
+});
+$("#ed-delete").addEventListener("click", async () => {
+  if (!ed.original || !confirm(`Delete the recipe ${ed.original}? This can't be undone.`)) return;
+  try {
+    await api("DELETE", "recipes/" + encodeURIComponent(ed.original));
+    notice(`Deleted ${ed.original}.`);
+    if (runSelected === ed.original) { runSelected = null; runDetail = null; seqKey = ""; renderSequence(); }
+    ed.dirty = false;
+    loadIntoEditor(null, "");
+    await loadRecipes();
+  } catch (e) { notice(e.message, true); }
+});
+window.addEventListener("beforeunload", (e) => { if (ed.dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+// ---------- manual ----------
+const sendLine = (line) => post("command", { line });
+document.querySelectorAll("button.man[data-line]").forEach((b) => b.addEventListener("click", () => sendLine(b.dataset.line)));
+$("#man-go").addEventListener("click", () => $("#man-mission").value && sendLine("mir " + $("#man-mission").value));
+$("#man-mir-pause").addEventListener("click", () => post("mir", { pause: true }));
+$("#man-mir-resume").addEventListener("click", () => post("mir", { pause: false }));
+$("#man-search").addEventListener("click", () => post("setup", { action: "search" }));
+$("#man-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const line = $("#man-line").value.trim();
+  if (line) sendLine(line);
+});
+
+// ---------- setup ----------
+document.querySelectorAll("button.man[data-setup]").forEach((b) => b.addEventListener("click", () => post("setup", { action: b.dataset.setup })));
+document.querySelectorAll("button.man[data-pose]").forEach((b) => b.addEventListener("click", () => post("setup", { action: "save_pose", name: b.dataset.pose })));
+$("#pose-save").addEventListener("click", () => post("setup", { action: "save_pose", name: $("#pose-name").value.trim() }));
+$("#btn-update").addEventListener("click", () => confirm("Pull the latest code from git and restart?") && post("update"));
+function teachForm() {
+  const slot = $("#t-kind").value === "slot";
+  $("#t-tag-box").hidden = $("#t-door-box").hidden = slot;
+  $("#t-hint").textContent = slot
+    ? "Slot: a crucible holder on the MiR. Fixed to the arm, so no tag or camera. Teach asks for: waypoints (Done when finished), approach straight above the slot, grasp."
+    : "Station: park the MiR so the tag is in view from the search pose. Teach asks for: close view, (door control: clear pose, then the door opens), waypoints (Done when finished), approach straight above the spot, grasp. Without door control the oven is treated as always open.";
+}
+$("#t-kind").addEventListener("change", teachForm);
+teachForm();
+$("#t-teach").addEventListener("click", () => {
+  const slot = $("#t-kind").value === "slot";
+  post("setup", { action: "teach", name: $("#t-name").value.trim(), tag: slot ? null : Number($("#t-tag").value),
+                  door: !slot && $("#t-door").checked });
+});
 function del(kind, name) {
-  if (confirm(`Delete ${kind.slice(0, -1)} "${name}"?`)) post('delete', {kind, name}).then(ok => ok && kind === 'demos' && loadDemo(''));
+  if (confirm(`Delete ${kind.slice(0, -1)} "${name}"?`)) post("delete", { kind, name });
+}
+let setupKey = "";
+function renderSetup(s) {
+  fillSelect($("#man-mission"), s.hardware.missions, "no missions (MiR not reachable?)");
+  const key = JSON.stringify([s.targets, s.poses, s.intrinsics, s.handeye, s.busy]);
+  if (key === setupKey) return;
+  setupKey = key;
+  const ok = (good, text) => h("span", { class: good ? "ok-text" : "bad-text" }, text);
+  const cs = $("#calib-state");
+  cs.textContent = "";
+  cs.append("Camera: ", ok(s.intrinsics === "ok", s.intrinsics === "ok" ? "calibrated" : s.intrinsics), h("br"),
+            "Hand-eye: ", ok(s.handeye, s.handeye ? "calibrated" : "not done"));
+  const poses = $("#poses");
+  poses.textContent = "";
+  if (!s.poses.length) poses.append(h("tr", {}, h("td", { class: "muted" }, "No poses saved yet.")));
+  for (const p of s.poses) poses.append(h("tr", {}, h("td", {}, h("b", {}, p)),
+    h("td", {}, h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("poses", p) }, "✕"))));
+  const desc = (t) => t.tag == null ? "slot on the MiR" : `station, tag ${t.tag}${t.door ? ", door control" : ""}`;
+  const tt = $("#targets"), mt = $("#man-targets");
+  tt.textContent = mt.textContent = "";
+  if (!s.targets.length) for (const t of [tt, mt]) t.append(h("tr", {}, h("td", { class: "muted" }, "No targets yet - teach one in Setup.")));
+  for (const t of s.targets) {
+    tt.append(h("tr", {}, h("td", {}, h("b", {}, t.name), " ", h("span", { class: "muted" }, desc(t))),
+      h("td", {}, h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("targets", t.name) }, "✕"))));
+    mt.append(h("tr", {}, h("td", {}, h("b", {}, t.name), " ", h("span", { class: "muted" }, desc(t))),
+      h("td", {}, h("button", { class: "man", disabled: s.busy, onclick: () => sendLine("pick " + t.name) }, "Pick"), " ",
+                  h("button", { class: "man", disabled: s.busy, onclick: () => sendLine("place " + t.name) }, "Place"))));
+  }
 }
 
-function chip(id, text, cls) { $(id).textContent = text; $(id).className = 'chip ' + cls; }
-
-function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-
-let lastLog = '';
-async function refresh() {
-  let s;
-  try { s = await (await fetch('/status')).json(); }
-  catch { chip('c-job', 'no connection to NUC', 'bad'); return; }
-
-  chip('c-cam', s.camera ? 'camera ok' : 'no camera', s.camera ? 'ok' : 'bad');
-  chip('c-int', s.intrinsics === 'ok' ? 'camera calibrated' : 'camera not calibrated', s.intrinsics === 'ok' ? 'ok' : 'bad');
-  $('c-int').title = s.intrinsics;
-  chip('c-he', s.handeye === 'ok' ? 'hand-eye calibrated' : 'hand-eye not done', s.handeye === 'ok' ? 'ok' : 'bad');
-  chip('c-job', s.job ? 'running: ' + s.job : 'idle', s.job ? 'busy' : '');
-  $('tags').textContent = 'Tags in view: ' + (s.tags_seen.length ? s.tags_seen.join(', ') : 'none');
-
-  $('prompt').className = 'card' + (s.waiting ? '' : ' idle');
-  $('msg').textContent = s.waiting ? s.msg : (s.job ? 'Working…' : 'Nothing running.');
-  $('next').disabled = $('done').disabled = !s.waiting;
-  document.querySelectorAll('button.act').forEach(b => b.disabled = !!s.job);
-
-  $('targets').innerHTML = s.targets.length ? s.targets.map(t =>
-    `<tr><td><b>${esc(t.name)}</b> <span class="mute">tag ${t.tag}${t.oven ? ' · ' + esc(t.oven) : ''}</span></td>
-     <td><button class="act" ${s.job ? 'disabled' : ''} onclick="post('pick',{name:'${esc(t.name)}'})">Pick</button>
-         <button class="act" ${s.job ? 'disabled' : ''} onclick="post('place',{name:'${esc(t.name)}'})">Place</button>
-         <button class="act" ${s.job ? 'disabled' : ''} title="Find the tag from the search pose and show how the MiR is parked compared with when it was taught" onclick="post('check',{name:'${esc(t.name)}'})">Check</button>
-         <button class="act" ${s.job ? 'disabled' : ''} title="Go to the approach pose, jog down to the exact spot, save it as the new grasp" onclick="post('touch_up',{name:'${esc(t.name)}'})">Touch up</button>
-         <button class="act" ${s.job ? 'disabled' : ''} title="Delete" onclick="del('targets','${esc(t.name)}')">✕</button></td></tr>`
-  ).join('') : '<tr><td class="mute">No targets yet - teach one above.</td></tr>';
-  const m = s.mir;
-  $('mir-state').innerHTML = `<b>${esc(m.state)}</b>` + (m.battery != null ? ` <span class="mute">battery ${Math.round(m.battery)}%</span>` : '')
-    + (m.mission ? ` <span class="mute">· ${esc(m.mission)}</span>` : '');
-  const ms = $('mir-mission'), mnames = m.missions.join('\n');
-  if (ms.dataset.names !== mnames) {
-    ms.dataset.names = mnames;
-    ms.innerHTML = m.missions.length ? m.missions.map(n => `<option>${esc(n)}</option>`).join('') : '<option value="">no missions</option>';
+// ---------- log files ----------
+let logSelected = null;
+async function loadLogList() {
+  let files;
+  try { files = await api("GET", "logs"); } catch (e) { notice(e.message, true); return; }
+  const ul = $("#logs-list");
+  ul.textContent = "";
+  if (!files.length) ul.append(h("li", { class: "empty" }, "No log files yet."));
+  for (const f of files) {
+    ul.append(h("li", {}, h("button", { class: "plain", "aria-current": f.name === logSelected, onclick: () => openLog(f.name) },
+      h("b", {}, f.name.replace(/\.log$/, "")), h("small", {}, `${fmtDate(f.modified)}, ${(f.size / 1024).toFixed(1)} kB`))));
   }
-  $('search-state').textContent = s.poses.includes('search') ? '' : 'not set yet';
-  $('ovens').innerHTML = s.ovens.map(o =>
-    `<tr><td><b>${esc(o.name)}</b> <span class="mute">door ${esc(o.door)}</span></td>
-     <td><button class="act" ${s.job ? 'disabled' : ''} onclick="post('door',{oven:'${esc(o.name)}',open:true})">Open</button>
-         <button class="act" ${s.job ? 'disabled' : ''} onclick="post('door',{oven:'${esc(o.name)}',open:false})">Close</button></td></tr>`
-  ).join('') || '<tr><td class="mute">No ovens in config.py</td></tr>';
-  const sel = $('t-oven'), names = s.ovens.map(o => o.name).join();
-  if (sel.dataset.names !== names) {
-    sel.dataset.names = names;
-    sel.innerHTML = '<option value="">no oven</option>' + s.ovens.map(o => `<option>${esc(o.name)}</option>`).join('');
-  }
-  $('poses').innerHTML = 'Saved poses: ' + (s.poses.length ? s.poses.map(p =>
-    `${esc(p)} <button class="act" ${s.job ? 'disabled' : ''} title="Delete" onclick="del('poses','${esc(p)}')">✕</button>`
-  ).join(' ') : 'none');
-
-  const log = s.log.join('\n');
-  if (log !== lastLog) { lastLog = log; $('log').textContent = log; $('log').scrollTop = 1e9; }
-  renderDemo(s);
 }
-let start = 'debug';
-try { start = localStorage.getItem('view') || 'debug'; } catch {}
-show(start);
-setInterval(refresh, 500);
-refresh();
+async function openLog(name) {
+  logSelected = name;
+  try {
+    const r = await api("GET", "logs/" + encodeURIComponent(name));
+    $("#logs-title").textContent = name + (r.truncated ? " (last part only)" : "");
+    const pre = $("#logs-view");
+    pre.textContent = "";
+    for (const line of r.text.split("\n")) {
+      const span = h("span", {}, line + "\n");
+      if (/ERROR/.test(line)) span.className = "err";
+      else if (/STOP/.test(line)) span.className = "stop";
+      pre.append(span);
+    }
+    pre.scrollTop = pre.scrollHeight;
+  } catch (e) { notice(e.message, true); }
+  loadLogList();
+}
+$("#logs-refresh").addEventListener("click", () => { loadLogList(); if (logSelected) openLog(logSelected); });
+
+// ---------- start ----------
+(async function init() {
+  loadIntoEditor(null, "");
+  let start = "run";
+  try { start = localStorage.getItem("tab") || "run"; } catch (e) {}
+  showTab(start);
+  await poll();
+  await loadRecipes();
+  if (recipes.length && !runSelected) { selectRun(recipes[0].name); openRecipe(recipes[0].name); }
+})();
 </script>
 </body>
 </html>

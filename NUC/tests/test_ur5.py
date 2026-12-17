@@ -129,14 +129,11 @@ class FakeOven:
     """Stands in for oven.Oven: records door commands in a shared list."""
     calls = []
 
-    def __init__(self, name):
-        self.name = name
-
     def open(self, log=print):
-        FakeOven.calls.append(("open", self.name))
+        FakeOven.calls.append("open")
 
     def close(self, log=print):
-        FakeOven.calls.append(("close", self.name))
+        FakeOven.calls.append("close")
 
 
 # taught poses for an oven target: search, close view, clear pose, 2 waypoints, approach (12 cm up, 3 mm off), grasp
@@ -183,8 +180,8 @@ def setup(tmp_path, monkeypatch):
     ur = UR5(rob, rob, rob, cam, teach_user(rob, [VIEW, CLEAR, OUT, ENTRANCE, None, APPROACH, GRASP]),
              log=lambda line: None)
     ur.X = X
-    ur.teach("oven1", 0, oven="oven1")
-    assert FakeOven.calls == [("open", "oven1")]           # opened right after the close view, left open
+    ur.teach("oven1", 0, door=True)
+    assert FakeOven.calls == ["open"]           # opened right after the close view, left open
     FakeOven.calls = []
     return ur, rob, cam
 
@@ -199,7 +196,7 @@ def test_pick_follows_moved_tag_through_waypoints(setup):
     FakeOven.calls = events                                 # door commands land in the same timeline
     ur.pick("oven1")
     # close view, clear pose, door opens, in + out, clear pose, door closes
-    assert events == ["move", "move", ("open", "oven1")] + ["move"] * 7 + ["move", ("close", "oven1")]
+    assert events == ["move", "move", "open"] + ["move"] * 7 + ["move", "close"]
     view, clear, out, entrance, pre, at, back, entrance2, out2, clear2 = rob.moves
     for got, taught in ((view, VIEW), (clear, CLEAR), (out, OUT), (entrance, ENTRANCE), (at, GRASP)):
         assert np.allclose(got, M @ taught, atol=1e-6)
@@ -226,35 +223,6 @@ def test_target_without_waypoints(tmp_path, monkeypatch):
     ur.place("spot")
     assert len(rob.moves) == 4                              # close view, approach, grasp, back up
     assert rob.do == {config.GRIP_OPEN_DO: True, config.GRIP_CLOSE_DO: False}
-
-
-def test_place_with_shift(setup):
-    ur, rob, cam = setup
-    rob.moves.clear()
-    ur.wait = lambda m: "next"
-    ur.place("oven1", shift=(8, -4))
-    at = rob.moves[-5]                                          # grasp pose (before back up + 2 waypoints + clear)
-    expected = GRASP @ to_T([0.008, -0.004, 0, 0, 0, 0])
-    assert np.allclose(at, expected, atol=1e-6)
-
-
-def test_touch_up_saves_new_grasp_only(setup):
-    ur, rob, cam = setup
-    from ur5.arm import load
-    before = load("targets")["oven1"]
-    new_spot = GRASP @ to_T([0.003, -0.002, 0.001, 0, 0, 0])  # paper moved: 3 mm, -2 mm, 1 mm
-    at_prompt = []
-    ur.wait = lambda m: (at_prompt.append(rob.T.copy()), setattr(rob, "T", new_spot)) and "next" if "TOUCH UP" in m else "next"
-    ur.touch_up("oven1")
-    assert np.isclose(at_prompt[0][2, 3] - GRASP[2, 3], before["approach_height"])  # stopped at the approach, not pressed onto the spot
-    after = load("targets")["oven1"]
-    assert np.allclose(np.array(cam.tag) @ np.array(after["tag_grasp"]), new_spot, atol=1e-9)
-    same = lambda d: {k: v for k, v in d.items() if k not in ("tag_grasp", "q_grasp")}  # touch-up changes only these
-    assert same(after) == same(before)
-    rob.moves.clear()
-    ur.wait = lambda m: "next"
-    ur.place("oven1")                                           # next place goes to the touched-up spot
-    assert np.allclose(rob.moves[5], new_spot, atol=1e-6)
 
 
 def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
@@ -344,6 +312,36 @@ def test_far_parking_still_tried(setup):
     ur.pick("oven1")
     assert np.allclose(rob.moves[5], M @ GRASP, atol=1e-6)
     assert any("tag found" in line and "turned 20 deg" in line for line in lines)
+
+
+def test_slot_on_the_mir_needs_no_tag(tmp_path, monkeypatch):
+    """A slot is fixed to the arm: taught and run in the base frame, no search pose, camera or door."""
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "GRIP_TIME", 0)
+    monkeypatch.setattr("ur5.arm.time.sleep", lambda s: None)
+    monkeypatch.setattr("ur5.arm.Oven", FakeOven)
+    FakeOven.calls = []
+    rob = FakeRobot()
+    cam = FakeCam(rob, np.eye(4), np.eye(4))
+    cam.detect = lambda tag_id: pytest.fail("a slot must not use the camera")
+    ABOVE = to_T([0.2, -0.3, 0.3, np.pi, 0, 0])
+    SLOT_APP, SLOT = to_T([0.2, -0.3, 0.15, np.pi, 0, 0]), to_T([0.2, -0.3, 0.05, np.pi, 0, 0])
+    ur = UR5(rob, rob, rob, cam, teach_user(rob, [ABOVE, None, SLOT_APP, SLOT]), log=lambda line: None)
+    ur.teach("slot1")                                       # no search pose saved: not needed
+    rob.moves.clear()
+    ur.pick("slot1")
+    waypoint, pre, at, back, waypoint2 = rob.moves
+    assert np.allclose(waypoint, ABOVE) and np.allclose(at, SLOT) and np.allclose(waypoint2, ABOVE)
+    assert np.allclose(pre[:3, 3] - at[:3, 3], [0, 0, 0.10]) and np.allclose(back, pre)
+    assert FakeOven.calls == []
+    with pytest.raises(ValueError, match="needs a station"):
+        ur.teach("slot2", door=True)
+
+
+def test_targets_from_before_mvp3_keep_their_door(tmp_path, monkeypatch):
+    from ur5.arm import UR5 as U
+    assert U.has_door({"oven": "oven1"}) and not U.has_door({"oven": None}) and U.has_door({"door": True})
+    assert U.tag({"tags": [4, 5]}) == 4 and U.tag({"tag": 2}) == 2 and U.tag({"tag": None}) is None
 
 
 class FakeBoardCam:

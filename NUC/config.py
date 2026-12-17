@@ -16,8 +16,9 @@ APPROACH = 0.10                 # m straight above the grasp pose to come down f
 SPEED, ACC = 0.05, 0.2          # linear moves near the object (m/s, m/s^2) - slow until trusted
 JSPEED, JACC = 0.5, 0.5         # joint moves (rad/s, rad/s^2)
 
-# Oven ESP32s (same firmware as MVP2): name -> IP address and API key. Targets can be linked to an oven.
-OVENS = {"oven1": {"host": "192.168.12.50", "key": "oven_control"}}
+# The one oven with door control (same ESP32 firmware as MVP2). Stations taught "with door control" use it;
+# any other station is treated as an oven whose door is always open.
+OVEN_HOST, OVEN_KEY = "192.168.12.50", "oven_control"
 OVEN_DOOR_TIMEOUT = 30          # s to wait for a door move, must be longer than a full move
 
 # MiR100 REST API. User/password as in the MiR web interface (factory default often admin / admin).
@@ -29,4 +30,5 @@ WEB_PORT = 8000                 # control page: http://<NUC-IP>:8000
 
 ALLOW_CONFIG_SWITCH = True      # True = switch with a joint move (debugging), False = refuse (final demo)
 
-DATA = Path.home() / "glaslab-data"   # calibration + taught poses: per device, outside the repo so git never sees it
+DATA = Path.home() / "glaslab-data"   # calibration, taught poses, recipes, logs: per device, outside the repo so a
+                                      # git pull (Update button) never touches them

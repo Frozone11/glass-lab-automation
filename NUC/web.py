@@ -1,243 +1,281 @@
-"""Web control page for the NUC:  python web.py   then open http://<NUC-IP>:8000
+"""MVP3 web interface on the NUC:  python web.py   then open http://<NUC-IP>:8000
 
-One job (calibration, teach, pick, ...) runs at a time in a worker thread. When a job needs the user it calls
-wait(msg): the page shows the message with Continue / Done buttons and the job blocks until one is clicked.
+Run recipes, edit them, control MiR / arm / oven door by hand, calibrate and teach, read logs - all from one page.
+One job (a recipe, a manual command or a setup step) runs at a time in a worker thread. When a job needs the
+operator it calls wait(msg): the page shows the message with Continue / Done and the job blocks until one is
+pressed. STOP always works. Started on boot by glaslab.service; the Update button pulls from git and restarts.
 """
 import json
 import os
 import queue
 import re
+import socket
 import subprocess
 import threading
 import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 import cv2
 import numpy as np
 
 import config
-import demo
+import main as mvp3
 from mir import MiR
 from oven import Oven
 from ur5.arm import UR5, load, save
 from ur5.vision import DICT, Camera
 
 PAGE = Path(__file__).parent / "web" / "index.html"
-OVEN_STATE = {name: "unknown" for name in config.OVENS}   # kept fresh by watch_ovens()
-MIR_STATE = {"state": "unknown", "battery": None, "mission": None, "missions": []}  # kept fresh by watch_mir()
 NAME = re.compile(r"^[A-Za-z0-9_-]{1,30}$")
+LOGFILE = re.compile(r"^[A-Za-z0-9_.-]+\.log$")
 
 
-class Jobs:
-    def __init__(self):
-        self.name, self.msg, self.waiting, self.ur, self.stop_requested = None, "", False, None, False
-        self.demo, self.step = None, None  # running demo name + index of its current step (for the page)
-        self.result = ""                   # "", "running", "finished" or "failed: ..." for the last job
-        self.log = deque(maxlen=200)
-        self._answers = queue.Queue()
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
 
-    def say(self, line):
-        self.log.append(time.strftime("%H:%M:%S  ") + line)
 
-    def start(self, name, job):
-        if self.name:
-            raise ValueError(f"'{self.name}' is still running - finish or stop it first")
-        self.name, self.msg, self.stop_requested = name, "", False
-        self.demo, self.step, self.result = None, None, "running"
-        threading.Thread(target=self._run, args=(job,), daemon=True).start()
+# ------------------------------- Log ---------------------------------
 
-    def _run(self, job):
-        self.say(f"== {self.name} started")
+class Log:
+    """Writes to the console and a log file, and keeps recent lines for the page."""
+
+    def __init__(self, path=None):
+        self.file = open(path, "a", encoding="utf-8") if path else None
+        self.lines, self.seq, self.lock = deque(maxlen=2000), 0, threading.Lock()
+
+    def __call__(self, msg):
+        line = f"{time.strftime('%H:%M:%S')}  {msg}"
+        print(line, flush=True)
+        with self.lock:
+            if self.file:
+                self.file.write(f"{time.strftime('%Y-%m-%d')} {line}\n")
+                self.file.flush()
+            self.seq += 1
+            self.lines.append((self.seq, line))
+
+    def since(self, n):
+        with self.lock:
+            return [{"id": i, "text": t} for i, t in self.lines if i > n], self.seq
+
+
+# ----------------------------- Hardware ------------------------------
+
+def ur5_status(timeout=1):
+    """Robot mode, safety mode and program state from the UR Dashboard Server (works next to RTDE)."""
+    with socket.create_connection((config.ROBOT_IP, 29999), timeout=timeout) as sock:
+        f = sock.makefile("rw", encoding="utf-8", newline="\n")
+        f.readline()  # welcome banner
+
+        def ask(cmd):
+            f.write(cmd + "\n")
+            f.flush()
+            return re.sub(r"^[^:]*:\s*", "", f.readline().strip()).lower()
+        return {"mode": ask("robotmode"), "safety": ask("safetymode")}
+
+
+def poll_hardware(hw):
+    """Keep hw (shown in the top bar) fresh in the background, so the page never waits on a device."""
+    n = 0
+    while True:
+        for key, fn in (("mir", lambda: MiR().status(timeout=1)), ("oven", lambda: Oven().door(timeout=1)),
+                        ("ur5", ur5_status)):
+            try:
+                hw[key] = fn()
+            except Exception as e:
+                hw[key] = {"error": str(e)}
+        if n % 15 == 0:  # mission list every ~30 s
+            try:
+                hw["missions"] = MiR().missions(timeout=2)
+            except Exception:
+                pass  # keep the last list: recipes are then still checked against it
+        n += 1
+        time.sleep(2)
+
+
+# ---------------------------- Controller -----------------------------
+
+class Controller:
+    def __init__(self, cam, log):
+        self.cam, self.log = cam, log
+        self.lock = threading.Lock()
+        self.job, self.thread, self.ur, self.runner = None, None, None, None
+        self.abort = threading.Event()
+        self.answers = queue.Queue()
+        self.hw = {"mir": None, "oven": None, "ur5": None, "missions": []}
+
+    # --- jobs ---
+    def busy(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self, job, target):
+        with self.lock:
+            if self.busy():
+                raise ApiError(409, f"'{self.job['name']}' is still running - finish or stop it first")
+            self.abort.clear()
+            job.update(state="running", started=time.time(), ended=None, message="", prompt="")
+            self.job = job
+            self.thread = threading.Thread(target=self._run, args=(target,), daemon=True)
+            self.thread.start()
+
+    def _run(self, target):
+        job = self.job
+        self.log(f"== {job['name']}")
         try:
-            job(self)
-            self.say(f"== {self.name} finished")
-            self.result = "finished"
+            target()
+            job["state"] = "done"
+            self.log(f"== {job['name']} finished")
         except Exception as e:
-            self.say(f"== {self.name} FAILED: {e}")
-            self.result = f"failed: {e}"
+            stopped = self.abort.is_set() or isinstance(e, mvp3.Aborted)
+            job.update(state="stopped" if stopped else "error", message="stopped by operator" if stopped else str(e))
+            self.log(f"STOPPED: {job['name']}" if stopped else f"ERROR: {e}")
         finally:
-            self.name, self.msg, self.waiting = None, "", False
+            job.update(ended=time.time(), prompt="")
+            if self.ur is not None:
+                self.ur.close()
+                self.ur = None
+
+    def arm(self):
+        """The UR5, connected on first use for the rest of the job."""
+        if self.ur is None:
+            self.ur = UR5.connect(self.cam, self.wait, self.log)
+        return self.ur
 
     def wait(self, msg):
-        """Called from the job thread: show msg, block until the user answers 'next' or 'done'."""
-        while not self._answers.empty():
-            self._answers.get()  # ignore clicks from before this question
-        self.msg, self.waiting = msg, True
-        answer = self._answers.get()
-        self.waiting = False
+        """Called from the job thread: show msg, block until Continue ('next') or Done ('done')."""
+        while not self.answers.empty():
+            self.answers.get()  # ignore clicks from before this question
+        self.job.update(state="waiting", prompt=msg)
+        answer = self.answers.get()
+        self.job.update(state="running", prompt="")
         if answer == "stop":
-            raise RuntimeError("stopped by user")
+            raise mvp3.Aborted("stopped by operator")
         return answer
 
-    def answer(self, a):
-        self._answers.put(a)
+    def answer(self, key):
+        if not self.job or self.job["state"] != "waiting":
+            raise ApiError(409, "Nothing is waiting for Continue.")
+        self.answers.put(key)
 
     def stop(self):
-        self.say("STOP pressed")
-        self.stop_requested = True
-        try:
-            MiR().pause()
-        except Exception as e:
-            self.say(f"   MiR: could not pause ({e})")
-        if self.waiting:
-            self.answer("stop")
+        self.abort.set()
+        self.log("STOP pressed")
+        self.answers.put("stop")
         if self.ur is not None:
-            self.ur.c.stopScript()  # halts a running move; the move then fails and the job ends
-        for name in config.OVENS:   # and any moving oven door
             try:
-                Oven(name).stop()
+                self.ur.c.stopScript()  # halts a running move; the move then fails and the job ends
             except Exception as e:
-                self.say(f"   {name}: could not stop ({e})")
+                self.log(f"   UR5: could not stop ({e})")
+        for name, fn in (("MiR", lambda: MiR().pause()), ("oven", lambda: Oven().stop())):
+            try:
+                fn()
+            except Exception as e:
+                self.log(f"   {name}: could not stop ({e})")
+
+    def _runner(self):
+        self.runner = mvp3.Runner(self.arm, MiR(), Oven(), self.log, self.abort, self.wait)
+        return self.runner
+
+    # --- what the page can start ---
+    def run_recipe(self, name):
+        if not NAME.match(name):
+            raise ApiError(400, "Bad recipe name.")
+        steps = mvp3.load_recipe(name, self.hw["missions"])  # RecipeError -> 400 before anything moves
+        job = {"kind": "recipe", "name": name, "step": 0, "total": len(steps),
+               "steps": [{"line": n, "text": " ".join(t)} for n, t in steps]}
+        self.start(job, lambda: self._runner().run(name, steps, lambda i, n, line: job.update(step=i)))
+
+    def command(self, line):
+        tokens = mvp3.parse_line(line)
+        if not tokens:
+            raise ApiError(400, "Type a command, for example: gripper open")
+        mvp3.check_step(tokens, self.hw["missions"])
+        text = " ".join(tokens)
+        self.start({"kind": "command", "name": text}, lambda: self._runner().execute(tokens))
+
+    def setup(self, d):
+        action, name = d.get("action"), str(d.get("name", ""))
+        if action in ("save_pose", "teach") and not NAME.match(name):
+            raise ApiError(400, "Name: 1-30 letters, digits, - or _")
+        if action == "intrinsics":
+            return self.start({"kind": "setup", "name": "camera calibration"},
+                              lambda: self.cam.calibrate(self.wait, self.log))
+        if action == "handeye":
+            def handeye():
+                s = self.arm().auto_handeye()
+                self.log(f"tag position spread: mean {s.mean():.1f} mm, max {s.max():.1f} mm (want < 2-3 mm)")
+            return self.start({"kind": "setup", "name": "hand-eye calibration"}, handeye)
+        if action == "save_pose":
+            def save_pose():
+                self.arm().freedrive(f"Move the arm to the '{name}' pose.")
+                self.arm().save_pose(name)
+                self.log(f"pose '{name}' saved")
+            return self.start({"kind": "setup", "name": f"save pose {name}"}, save_pose)
+        if action == "search":
+            return self.start({"kind": "setup", "name": "go to search pose"}, lambda: self.arm().search())
+        if action == "teach":
+            tag = d.get("tag")
+            if tag is not None and not (isinstance(tag, int) and 0 <= tag < 50):
+                raise ApiError(400, "Tag: 0-49 (or none for a slot on the MiR)")
+            door = bool(d.get("door"))
+            if door and tag is None:
+                raise ApiError(400, "Door control needs a station with a tag, not a slot.")
+
+            def teach():
+                self.arm().teach(name, tag, door)
+                self.log(f"target '{name}' saved")
+            return self.start({"kind": "setup", "name": f"teach {name}"}, teach)
+        raise ApiError(400, f"unknown setup action '{action}'")
+
+    def delete(self, kind, name):
+        if kind not in ("targets", "poses"):
+            raise ApiError(400, "kind must be targets or poses")
+        if self.busy():
+            raise ApiError(409, "Something is running - finish or stop it first")
+        items = load(kind)
+        if name not in items:
+            raise ApiError(404, f"no {kind[:-1]} '{name}'")
+        del items[name]
+        save(kind, items)
+        self.log(f"deleted {kind[:-1]} '{name}'")
+
+    def update(self):
+        """git pull; if anything changed, exit so systemd (Restart=always) starts the new code a few seconds later."""
+        def pull():
+            r = subprocess.run(["git", "pull"], cwd=Path(__file__).parent, capture_output=True, text=True, timeout=60)
+            for line in (r.stdout + r.stderr).strip().splitlines():
+                self.log("   " + line)
+            if r.returncode != 0:
+                raise RuntimeError("git pull failed - still running the old code")
+            if "Already up to date" not in r.stdout:
+                self.log("restarting with the new code in 2 s - the page reconnects by itself")
+                threading.Timer(2, os._exit, [0]).start()
+        self.start({"kind": "setup", "name": "update"}, pull)
+
+    def state(self, since):
+        lines, seq = self.log.since(since)
+        job = dict(self.job) if self.job else None
+        if job and self.runner and self.runner.wait_until and job["state"] == "running":
+            job["wait_left"] = max(0, self.runner.wait_until - time.time())
+        img = self.cam.latest()
+        tags = tags_in(img)[1] if img is not None else []
+        targets = load("targets")
+        return {
+            "job": job, "busy": self.busy(), "log": lines, "log_seq": seq, "hardware": self.hw,
+            "camera": img is not None, "tags_seen": tags,
+            "intrinsics": self.cam.calib_error or "ok",
+            "handeye": (config.DATA / "handeye.npy").exists(),
+            "poses": sorted(load("poses")),
+            "targets": [{"name": k, "tag": UR5.tag(v), "door": UR5.has_door(v)} for k, v in sorted(targets.items())],
+        }
 
 
-def robot_job(cam, fn):
-    """Job that connects to the UR5 for its duration."""
-    def job(j):
-        ur = UR5.connect(cam, j.wait, j.say)
-        j.ur = ur
-        try:
-            fn(ur)
-        finally:
-            j.ur = None
-            ur.close()
-    return job
-
-
-def report(ur, s):
-    ur.log(f"tag position spread: mean {s.mean():.1f} mm, max {s.max():.1f} mm (want < 2-3 mm)")
-
-
-def pick_or_place(ur, kind, name):
-    getattr(ur, kind)(name)
-    if "home" in load("poses"):
-        ur.go("home")
-
-
-def update(j):
-    """git pull; if anything changed, exit so systemd (Restart=always) starts the new code a few seconds later."""
-    repo = Path(__file__).parent
-    r = subprocess.run(["git", "pull"], cwd=repo, capture_output=True, text=True, timeout=60)
-    for line in (r.stdout + r.stderr).strip().splitlines():
-        j.say("   " + line)
-    if r.returncode != 0:
-        raise RuntimeError("git pull failed - still running the old code")
-    if "Already up to date" in r.stdout:
-        return
-    j.say("restarting with the new code in 2 s - refresh the page in ~10 s")
-    threading.Timer(2, os._exit, [0]).start()
-
-
-def check(ur, name):
-    _, text = ur.check_parking(name)
-    ur.log("tag found: " + text)
-    ur.log("   arm stays at the search pose so you can watch the camera - Go home before driving the MiR")
-
-
-def drive(ur, mission, jobs):
-    """Tuck the arm in first: the MiR must never drive with the arm out."""
-    if "home" not in load("poses"):
-        raise RuntimeError("no 'home' pose - save one first, the arm must be tucked in before the MiR drives")
-    ur.go("home")
-    MiR().run_mission(mission, ur.log, lambda: jobs.stop_requested)
-
-
-def make_job(cam, action, d, jobs):
-    """-> (job name, job) for a POST /api/<action>, or ValueError for bad input."""
-    name = str(d.get("name", ""))
-    if action in ("save_pose", "teach", "pick", "place", "check", "demo_run", "touch_up") and not NAME.match(name):
-        raise ValueError("name: 1-30 letters, digits, - or _")
-    if action in ("pick", "place", "check", "touch_up") and name not in load("targets"):
-        raise ValueError(f"no target '{name}' - teach it first")
-    if action == "intrinsics":
-        return "camera calibration", lambda j: cam.calibrate(j.wait, j.say)
-    if action == "handeye":
-        return "hand-eye calibration", robot_job(cam, lambda ur: report(ur, ur.calibrate_handeye()))
-    if action == "auto_handeye":
-        return "hand-eye calibration", robot_job(cam, lambda ur: report(ur, ur.auto_handeye()))
-    if action == "save_pose":
-        return f"save pose {name}", robot_job(cam, lambda ur: (ur.freedrive(f"Move the arm to the '{name}' pose."),
-                                                               ur.save_pose(name), ur.log(f"pose '{name}' saved")))
-    if action == "teach":
-        tag = int(d.get("tag", -1))
-        if not 0 <= tag < 50:
-            raise ValueError("tag: 0-49")
-        oven = d.get("oven") or None
-        if oven is not None and oven not in config.OVENS:
-            raise ValueError(f"unknown oven '{oven}'")
-        return f"teach {name}", robot_job(cam, lambda ur: (ur.teach(name, tag, oven),
-                                                           ur.log(f"target '{name}' saved")))
-    if action == "door":
-        oven = str(d.get("oven", ""))
-        if oven not in config.OVENS:
-            raise ValueError(f"unknown oven '{oven}'")
-        opening = bool(d.get("open"))
-        return (f"{oven} door {'open' if opening else 'close'}",
-                lambda j: Oven(oven).open(j.say) if opening else Oven(oven).close(j.say))
-    if action in ("pick", "place"):
-        return f"{action} {name}", robot_job(cam, lambda ur: pick_or_place(ur, action, name))
-    if action == "demo_run":
-        demos = load("demos")
-        if name not in demos:
-            raise ValueError(f"no demo '{name}'")
-        steps = demo.parse(demos[name], MIR_STATE["missions"])
-
-        def job(j):
-            j.demo = name
-            robot_job(cam, lambda ur: demo.run(ur, steps, j, MiR(), Oven))(j)
-        return f"demo {name}", job
-    if action == "update":
-        return "update", update
-    if action == "search":
-        return "go to search pose", robot_job(cam, lambda ur: ur.search())
-    if action == "touch_up":
-        return f"touch up {name}", robot_job(cam, lambda ur: (ur.touch_up(name), ur.go("home") if "home" in load("poses")
-                                                              else None))
-    if action == "check":
-        return f"check {name}", robot_job(cam, lambda ur: check(ur, name))
-    if action == "mir_go":
-        mission = str(d.get("mission", ""))
-        if not mission:
-            raise ValueError("pick a MiR mission")
-        return f"MiR: {mission}", robot_job(cam, lambda ur: drive(ur, mission, jobs))
-    if action == "grip":
-        close = bool(d.get("close"))
-        return f"gripper {'close' if close else 'open'}", robot_job(cam, lambda ur: ur.gripper(close))
-    if action == "home":
-        if "home" not in load("poses"):
-            raise ValueError("no 'home' pose - save one first")
-        return "go home", robot_job(cam, lambda ur: ur.go("home"))
-    raise ValueError(f"unknown action '{action}'")
-
-
-def delete(jobs, d):
-    """Remove a taught target or a saved pose (instant, not a job)."""
-    kind, name = d.get("kind"), str(d.get("name", ""))
-    if kind not in ("targets", "poses", "demos"):
-        raise ValueError("kind must be targets, poses or demos")
-    if jobs.name:
-        raise ValueError(f"'{jobs.name}' is still running - finish or stop it first")
-    items = load(kind)
-    if name not in items:
-        raise ValueError(f"no {kind[:-1]} '{name}'")
-    del items[name]
-    save(kind, items)
-    jobs.say(f"deleted {kind[:-1]} '{name}'")
-
-
-def save_demo(d):
-    """Store a demo recipe after checking it (instant, not a job)."""
-    name, text = str(d.get("name", "")).strip(), str(d.get("recipe", ""))
-    if not NAME.match(name):
-        raise ValueError("demo name: 1-30 letters, digits, - or _")
-    demo.parse(text, MIR_STATE["missions"])
-    demos = load("demos")
-    demos[name] = text
-    save("demos", demos)
-
-
-def overlay(img, show_board):
+def tags_in(img, show_board=False):
+    """Draw the detected tags (and the chessboard) on img -> (img, sorted tag ids)."""
     corners, ids, _ = cv2.aruco.ArucoDetector(DICT).detectMarkers(img)
     cv2.aruco.drawDetectedMarkers(img, corners, ids)
     if show_board:
@@ -247,71 +285,139 @@ def overlay(img, show_board):
     return img, [] if ids is None else sorted(int(i) for i in ids.ravel())
 
 
-def status(cam, jobs):
-    img = cam.latest()
-    tags = overlay(img, False)[1] if img is not None else []
-    return {
-        "job": jobs.name, "msg": jobs.msg, "waiting": jobs.waiting, "log": list(jobs.log),
-        "camera": img is not None, "tags_seen": tags,
-        "intrinsics": cam.calib_error or "ok",
-        "handeye": "ok" if (config.DATA / "handeye.npy").exists() else "not done",
-        "poses": sorted(load("poses")),
-        "targets": [{"name": k, "tag": UR5.tag(v), "oven": v.get("oven")} for k, v in sorted(load("targets").items())],
-        "ovens": [{"name": k, "door": v} for k, v in sorted(OVEN_STATE.items())],
-        "mir": MIR_STATE,
-        "demos": [{"name": k, "recipe": v} for k, v in sorted(load("demos").items())],
-        "demo": jobs.demo, "step": jobs.step, "result": jobs.result,
-    }
+# ------------------------------ Recipes ------------------------------
+
+def recipe_path(name):
+    if not NAME.match(name or ""):
+        raise ApiError(400, "Use letters, numbers, - and _ in recipe names (max 30).")
+    return mvp3.RECIPE_DIR / f"{name}.txt"
 
 
-def watch_ovens():
-    """Poll every oven's door state in the background, so the page never waits on an ESP32."""
-    while True:
-        for name in config.OVENS:
-            try:
-                OVEN_STATE[name] = Oven(name).door(timeout=1) or "unknown"
-            except Exception:
-                OVEN_STATE[name] = "not reachable"
-        time.sleep(2)
+def recipe_info(path, missions):
+    steps, errors = mvp3.check_recipe_text(path.read_text(encoding="utf-8"), missions)
+    return {"name": path.stem, "steps": len(steps), "modified": path.stat().st_mtime,
+            "errors": [{"line": n, "message": m} for n, m in errors]}
 
 
-def watch_mir():
-    """Poll the MiR's status (every 2 s) and mission list (every 30 s) in the background."""
-    n = 0
-    while True:
-        try:
-            MIR_STATE.update(MiR().status(timeout=1))
-            if n % 15 == 0:
-                MIR_STATE["missions"] = MiR().missions(timeout=2)
-        except Exception:
-            MIR_STATE.update(state="not reachable", battery=None, mission=None)
-        n += 1
-        time.sleep(2)
+def get_recipe(name, missions):
+    path = recipe_path(name)
+    if not path.is_file():
+        raise ApiError(404, f"No recipe called {name}.")
+    text = path.read_text(encoding="utf-8")
+    steps, _ = mvp3.check_recipe_text(text, missions)
+    return {**recipe_info(path, missions), "text": text,
+            "step_list": [{"line": n, "text": " ".join(t)} for n, t in steps]}
 
 
-def make_server(cam, jobs, port=config.WEB_PORT):
+def save_recipe(name, text, create, missions):
+    path = recipe_path(name)
+    if create and path.exists():
+        raise ApiError(409, f"A recipe called {name} already exists.")
+    mvp3.RECIPE_DIR.mkdir(parents=True, exist_ok=True)
+    path.write_text(text.rstrip() + "\n", encoding="utf-8")
+    return recipe_info(path, missions)
+
+
+# ------------------------------- HTTP --------------------------------
+
+def make_server(ctl, port=config.WEB_PORT):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
-        def send(self, code, body, ctype="application/json"):
-            body = body if isinstance(body, bytes) else json.dumps(body).encode()
-            self.send_response(code)
+        def send(self, status, body, ctype="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(status)
             self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(data)
 
-        def do_GET(self):
-            if self.path == "/":
-                self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-            elif self.path == "/status":
-                self.send(200, status(cam, jobs))
-            elif self.path.startswith("/stream"):
-                self.stream()
-            else:
-                self.send(404, {"error": "not found"})
+        def body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                return json.loads(self.rfile.read(length)) if length else {}
+            except json.JSONDecodeError:
+                raise ApiError(400, "Body must be JSON.") from None
+
+        def handle_any(self, method):
+            url = urlparse(self.path)
+            parts = [unquote(p) for p in url.path.strip("/").split("/") if p]
+            try:
+                if method == "GET" and not parts:
+                    return self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                if method == "GET" and parts == ["stream"]:
+                    return self.stream()
+                if not parts or parts[0] != "api":
+                    raise ApiError(404, "Not found.")
+                self.send(200, self.api(method, parts[1:], parse_qs(url.query)))
+            except ApiError as e:
+                self.send(e.status, {"error": str(e)})
+            except (mvp3.RecipeError, ValueError) as e:
+                self.send(400, {"error": str(e)})
+            except Exception as e:
+                ctl.log(f"web error: {e!r}")
+                self.send(500, {"error": f"Server error: {e}"})
+
+        def api(self, method, p, query):
+            route, missions = (method, p[0] if p else "", len(p)), ctl.hw["missions"]
+            if route == ("GET", "state", 1):
+                return ctl.state(int(query.get("since", ["0"])[0]))
+            if route == ("GET", "recipes", 1):
+                mvp3.RECIPE_DIR.mkdir(parents=True, exist_ok=True)
+                return [recipe_info(f, missions) for f in sorted(mvp3.RECIPE_DIR.glob("*.txt"),
+                                                                 key=lambda f: f.stem.lower())]
+            if route == ("GET", "recipes", 2):
+                return get_recipe(p[1], missions)
+            if route == ("PUT", "recipes", 2):
+                d = self.body()
+                return save_recipe(p[1], str(d.get("text", "")), bool(d.get("create")), missions)
+            if route == ("DELETE", "recipes", 2):
+                path = recipe_path(p[1])
+                if not path.is_file():
+                    raise ApiError(404, f"No recipe called {p[1]}.")
+                path.unlink()
+                return {"deleted": p[1]}
+            if route == ("POST", "validate", 1):
+                steps, errors = mvp3.check_recipe_text(str(self.body().get("text", "")), missions)
+                return {"steps": len(steps), "errors": [{"line": n, "message": m} for n, m in errors]}
+            if route == ("GET", "logs", 1):
+                files = sorted(mvp3.LOG_DIR.glob("*.log"), key=lambda f: f.stat().st_mtime, reverse=True)
+                return [{"name": f.name, "size": f.stat().st_size, "modified": f.stat().st_mtime} for f in files]
+            if route == ("GET", "logs", 2):
+                if not LOGFILE.match(p[1]) or not (mvp3.LOG_DIR / p[1]).is_file():
+                    raise ApiError(404, "No such log file.")
+                data = (mvp3.LOG_DIR / p[1]).read_bytes()
+                return {"name": p[1], "truncated": len(data) > 300_000,
+                        "text": data[-300_000:].decode("utf-8", errors="replace")}
+            if method == "POST" and len(p) == 1:
+                d = self.body()
+                if p[0] == "run":
+                    ctl.run_recipe(str(d.get("name", "")))
+                elif p[0] == "command":
+                    ctl.command(str(d.get("line", "")))
+                elif p[0] == "setup":
+                    ctl.setup(d)
+                elif p[0] == "answer":
+                    if d.get("key") not in ("next", "done"):
+                        raise ApiError(400, "key must be next or done")
+                    ctl.answer(d["key"])
+                elif p[0] == "stop":
+                    ctl.stop()
+                elif p[0] == "mir":  # pause / continue: instant, also while a job runs
+                    try:
+                        MiR().pause() if d.get("pause") else MiR().resume()
+                    except RuntimeError as e:
+                        raise ApiError(502, str(e)) from None
+                elif p[0] == "delete":
+                    ctl.delete(d.get("kind"), str(d.get("name", "")))
+                elif p[0] == "update":
+                    ctl.update()
+                else:
+                    raise ApiError(404, "Unknown API route.")
+                return {"ok": True}
+            raise ApiError(404, "Unknown API route.")
 
         def stream(self):
             self.send_response(200)
@@ -320,12 +426,15 @@ def make_server(cam, jobs, port=config.WEB_PORT):
             self.end_headers()
             try:
                 while True:
-                    img = cam.latest()
+                    img = ctl.cam.latest()
                     if img is None:
                         img = np.zeros((360, 640, 3), np.uint8)
                         cv2.putText(img, f"no image from camera {config.CAM}", (20, 180), 0, 0.8, (0, 0, 255), 2)
                     else:
-                        img = overlay(img, jobs.name in ("camera calibration", "hand-eye calibration"))[0]
+                        job = ctl.job or {}
+                        board = job.get("ended") is None and job.get("name") in ("camera calibration",
+                                                                                 "hand-eye calibration")
+                        img = tags_in(img, board)[0]
                     jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                                      + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
@@ -333,30 +442,17 @@ def make_server(cam, jobs, port=config.WEB_PORT):
             except (BrokenPipeError, ConnectionResetError):
                 pass  # browser closed the page
 
+        def do_GET(self):
+            self.handle_any("GET")
+
         def do_POST(self):
-            action = self.path.removeprefix("/api/")
-            try:
-                d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-                if action == "answer":
-                    if d.get("key") not in ("next", "done"):
-                        raise ValueError("key must be next or done")
-                    jobs.answer(d["key"])
-                elif action == "stop":
-                    jobs.stop()
-                elif action == "delete":
-                    delete(jobs, d)
-                elif action == "demo_save":
-                    save_demo(d)
-                elif action in ("mir_pause", "mir_resume"):  # instant, also while a job runs
-                    try:
-                        MiR().pause() if action == "mir_pause" else MiR().resume()
-                    except RuntimeError as e:
-                        raise ValueError(str(e))
-                else:
-                    jobs.start(*make_job(cam, action, d, jobs))
-                self.send(200, {"ok": True})
-            except (ValueError, json.JSONDecodeError) as e:
-                self.send(400, {"error": str(e)})
+            self.handle_any("POST")
+
+        def do_PUT(self):
+            self.handle_any("PUT")
+
+        def do_DELETE(self):
+            self.handle_any("DELETE")
 
     server = ThreadingHTTPServer(("", port), Handler)
     server.daemon_threads = True
@@ -364,8 +460,10 @@ def make_server(cam, jobs, port=config.WEB_PORT):
 
 
 if __name__ == "__main__":
-    threading.Thread(target=watch_ovens, daemon=True).start()
-    threading.Thread(target=watch_mir, daemon=True).start()
-    srv = make_server(Camera(), Jobs())
-    print(f"GlasLab control page on http://localhost:{srv.server_address[1]}")
+    mvp3.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log = Log(mvp3.LOG_DIR / f"web_{time.strftime('%Y%m%d_%H%M%S')}.log")
+    ctl = Controller(Camera(), log)
+    threading.Thread(target=poll_hardware, args=(ctl.hw,), daemon=True).start()
+    srv = make_server(ctl)
+    log(f"MVP3 control page on http://localhost:{srv.server_address[1]}")
     srv.serve_forever()

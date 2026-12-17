@@ -1,4 +1,10 @@
-"""UR5 control: named poses, gripper, and tag-relative pick/place."""
+"""UR5 control: named poses, gripper, and pick/place at taught targets.
+
+Two kinds of target:
+  station  found by its ArUco tag (e.g. an oven): everything is stored relative to the tag, so it follows the
+           station wherever the MiR parks. Optionally with door control (the one oven in config).
+  slot     a crucible holder on the MiR deck: fixed to the arm, so it is stored in the arm's base frame and
+           needs no tag or camera."""
 import json
 import time
 
@@ -38,7 +44,7 @@ def parking(T_taught, T_now):
     further, left, up = d[:2] @ out, d[:2] @ np.array([-out[1], out[0]]), d[2]
     R = T_now[:3, :3] @ T_taught[:3, :3].T
     yaw = np.degrees(np.arctan2(R[1, 0], R[0, 0]))                  # turn about the vertical
-    text = (f"oven {abs(further) * 100:.0f} cm {'further away' if further > 0 else 'closer'}, "
+    text = (f"station {abs(further) * 100:.0f} cm {'further away' if further > 0 else 'closer'}, "
             f"{abs(left) * 100:.0f} cm to the {'left' if left > 0 else 'right'}, "
             f"{abs(up) * 100:.0f} cm {'higher' if up > 0 else 'lower'}, turned {abs(yaw):.0f} deg "
             f"{'left' if yaw > 0 else 'right'} (seen from the arm, vs. when taught)")
@@ -126,14 +132,6 @@ class UR5:
             raise RuntimeError(f"tag {tag_id} not visible")
         return self.tcp() @ self.X @ T_ct
 
-    def calibrate_handeye(self):
-        """Manual: user jogs to ~15 poses looking at the fixed chessboard -> handeye.npy. Returns spread in mm."""
-        base_tcp, corners = [], []
-        while self.freedrive(f"Hand-eye pose {len(base_tcp) + 1}: whole chessboard in view, 30-60 cm. Vary position AND "
-                             f"tilt/roll a lot between poses. Continue = capture, Done = finish (12+ poses).") != "done":
-            self._capture_board(base_tcp, corners, f"pose {len(base_tcp) + 1}")
-        return self._finish_handeye(base_tcp, corners)
-
     def auto_handeye(self):
         """Automatic: chessboard fixed on the MiR deck. From the saved 'board_view' pose the arm wiggles for a rough
         calibration, then orbits the board centre with big tilts and rolls, and solves. Returns spread in mm."""
@@ -214,24 +212,29 @@ class UR5:
             raise RuntimeError("no general 'search' pose yet - set it first (Set search pose)")
         self.go("search")
 
-    def teach(self, name, tag_id, oven=None):
-        """From the general search pose: close view, (oven: CLEAR pose out of the door's way, then the door opens),
-        any number of waypoints on the way in (e.g. the oven approach), the pick/place approach straight above the
-        spot, and the grasp pose. All are stored relative to the tag, so they follow the oven wherever it stands.
-        oven: name in config.OVENS (the tag may sit on its door: it is only measured while the door is closed)."""
-        self.search()
-        self.locate(tag_id)  # the MiR must be parked so the tag is in view from the search pose
-        self.freedrive("CLOSE view: camera ~20-30 cm from the tag, roughly straight on." +
-                       (" The door must be closed." if oven else ""))
-        T_bt = self.locate(tag_id)
+    def teach(self, name, tag_id=None, door=False):
+        """Station (tag_id given): from the general search pose, a close view of the tag, (door: a CLEAR pose out of
+        the door's way, then the door opens), waypoints on the way in, the approach straight above the spot and the
+        grasp pose - all stored relative to the tag.
+        Slot (tag_id None): waypoints, approach and grasp in the arm's base frame - no search, tag or camera."""
+        if door and tag_id is None:
+            raise ValueError("door control needs a station (a tag), not a slot")
+        T_bt, tag_view, q_view = np.eye(4), None, None
         rel = lambda: (inv(T_bt) @ self.tcp()).tolist()
         joints = lambda: list(self.r.getActualQ())  # stored so runs use the same arm configuration as taught
-        tag_view, q_view, tag_clear, q_clear, path, path_q = rel(), joints(), None, None, [], []
-        if oven:
+        if tag_id is not None:
+            self.search()
+            self.locate(tag_id)  # the MiR must be parked so the tag is in view from the search pose
+            self.freedrive("CLOSE view: camera ~20-30 cm from the tag, roughly straight on." +
+                           (" The door must be closed." if door else ""))
+            T_bt = self.locate(tag_id)
+            tag_view, q_view = rel(), joints()
+        tag_clear, q_clear, path, path_q = None, None, [], []
+        if door:
             self.freedrive("CLEAR pose: move the arm out of the way of the opening door (the camera doesn't need to "
                            "see anything here). The door opens after this.")
             tag_clear, q_clear = rel(), joints()
-            Oven(oven).open(self.log)
+            Oven().open(self.log)
         while self.freedrive(f"WAYPOINT {len(path) + 1} on the way in (e.g. the oven approach). "
                              f"Continue = save this point, Done = no more waypoints (doesn't save).") != "done":
             path.append(rel())
@@ -248,45 +251,40 @@ class UR5:
         if sideways > 5:
             self.log(f"   note: approach was {sideways:.0f} mm off to the side - it will go straight down instead")
         targets = load("targets")
-        targets[name] = {"tag": tag_id, "oven": oven, "base_tag": T_bt.tolist(),
+        targets[name] = {"tag": tag_id, "door": door, "base_tag": T_bt.tolist(),
                          "tag_view": tag_view, "tag_clear": tag_clear, "path": path,
                          "approach_height": float(height), "tag_grasp": rel(),
                          "q_view": q_view, "q_clear": q_clear, "path_q": path_q, "q_grasp": q_grasp}
         save("targets", targets)
         self.log(f"   {len(path)} waypoints, approach {height * 100:.1f} cm above the grasp pose")
-        if oven:
-            self.log(f"   {oven} door left open - jog the arm out before closing it")
+        if door:
+            self.log("   oven door left open - jog the arm out before closing it")
 
     @staticmethod
     def tag(t):
-        return t["tag"] if "tag" in t else t["tags"][0]  # targets taught with the old multi-tag version
+        """The target's tag id, or None for a slot. Old multi-tag targets stored a list under 'tags'."""
+        return t["tags"][0] if t.get("tags") else t.get("tag")
 
-    def check_parking(self, name):
-        """From the search pose: find the target's tag and say how the MiR is parked compared with when it was
-        taught. Returns (tag pose in the base frame, text)."""
-        t = load("targets")[name]
-        if "q_search" in t and "search" not in load("poses"):  # taught before the general search pose existed
-            self.move("moveJ", t["q_search"], config.JSPEED, config.JACC, "search pose")
-        else:
-            self.search()
-        T_bt = self.locate(self.tag(t))
-        return T_bt, parking(np.array(t["base_tag"]), T_bt)
+    @staticmethod
+    def has_door(t):
+        return t.get("door", bool(t.get("oven")))  # targets taught before MVP3 stored the oven's name
 
     def find(self, name):
         """Search pose, find the tag, then refine from the taught close view; returns the tag pose in the base frame.
         Wherever the MiR parked: if the tag is seen, it tries (a pose out of reach stops the move)."""
         t = load("targets")[name]
-        T_bt, text = self.check_parking(name)
-        self.log(f"   tag found: {text}")
+        self.search()
+        T_bt = self.locate(self.tag(t))
+        self.log("   tag found: " + parking(np.array(t["base_tag"]), T_bt))
         self.goto(T_bt @ np.array(t["tag_view"]), t.get("q_view"), config.SPEED * 3, "close view")
         return self.locate(self.tag(t))                                 # fine, same view as when taught
 
-    def _run(self, name, action, shift=(0, 0), down=True):
-        """close view -> (clear pose, open door) -> waypoints -> approach -> straight down -> action ->
-        straight up -> waypoints backwards -> (clear pose, close door). The caller then goes home/idle."""
+    def _run(self, name, action):
+        """(station: search, close view) -> (door: clear pose, open door) -> waypoints -> approach -> straight down ->
+        action -> straight up -> waypoints backwards -> (door: clear pose, close door). The caller then goes home."""
         t = load("targets")[name]
-        T_bt = self.find(name)  # with a door: measured while it is still closed
-        oven = Oven(t["oven"]) if t.get("oven") else None
+        T_bt = np.eye(4) if self.tag(t) is None else self.find(name)  # with a door: measured while still closed
+        oven = Oven() if self.has_door(t) else None
         clear = T_bt @ np.array(t["tag_clear"]) if t.get("tag_clear") else None
         if clear is not None:
             self.goto(clear, t.get("q_clear"), config.SPEED * 3, "clear pose")
@@ -294,19 +292,14 @@ class UR5:
             oven.open(self.log)
         path = [T_bt @ np.array(P) for P in t.get("path", [])]
         grasp = T_bt @ np.array(t["tag_grasp"])
-        if any(shift):  # accuracy test: move the spot sideways in the gripper's own x/y (fixed to the station)
-            S = np.eye(4)
-            S[:2, 3] = np.array(shift) / 1000
-            grasp = grasp @ S
         pre = grasp.copy()
         pre[2, 3] += t.get("approach_height", config.APPROACH)  # straight above in the base frame: vertical gripper
         path_q = t.get("path_q") or [None] * len(path)
         for i, (P, q) in enumerate(zip(path, path_q)):
             self.goto(P, q, config.SPEED * 3, f"waypoint {i + 1}")
         self.goto(pre, t.get("q_grasp"), config.SPEED * 2, "approach")  # above the grasp: same configuration
-        if down:  # touch-up stops at the approach: the user jogs the last bit
-            self.move("moveL", to_pose(grasp), config.SPEED, config.ACC, "grasp pose")
-        action(T_bt, grasp)
+        self.move("moveL", to_pose(grasp), config.SPEED, config.ACC, "grasp pose")
+        action()
         self.move("moveL", to_pose(pre), config.SPEED, config.ACC, "back up")
         for i, P in reversed(list(enumerate(path))):
             self.move("moveL", to_pose(P), config.SPEED * 3, config.ACC, f"waypoint {i + 1}")
@@ -315,26 +308,9 @@ class UR5:
         if oven:
             oven.close(self.log)
 
-    def pick(self, name, shift=(0, 0)):
+    def pick(self, name):
         self.gripper(close=False)
-        self._run(name, lambda T_bt, grasp: self.gripper(close=True), shift)
+        self._run(name, lambda: self.gripper(close=True))
 
-    def place(self, name, shift=(0, 0)):
-        self._run(name, lambda T_bt, grasp: self.gripper(close=False), shift)
-
-    def touch_up(self, name):
-        """Go to a target's approach pose the normal way, let the user jog down to the exact spot, save it as the new grasp.
-        Everything else of the target stays (search, close view, waypoints, approach height)."""
-        def adjust(T_bt, grasp):
-            self.freedrive("TOUCH UP: the arm is at the approach pose - jog down to the exact grasp pose (keep the "
-                           "gripper's orientation), then Continue to "
-                           "save it. The arm goes back up afterwards.")
-            new = self.tcp()
-            targets = load("targets")
-            targets[name]["tag_grasp"] = (inv(T_bt) @ new).tolist()
-            targets[name]["q_grasp"] = list(self.r.getActualQ())
-            save("targets", targets)
-            moved = (new[:3, 3] - grasp[:3, 3]) * 1000
-            self.log(f"   grasp pose of '{name}' saved, moved x {moved[0]:+.1f}  y {moved[1]:+.1f}  "
-                     f"z {moved[2]:+.1f} mm")
-        self._run(name, adjust, down=False)
+    def place(self, name):
+        self._run(name, lambda: self.gripper(close=False))
