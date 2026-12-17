@@ -150,7 +150,7 @@ def test_delete_target_and_pose(server):
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"}) == (200, {"ok": True})
     assert call(url + "/api/delete", "POST", {"kind": "poses", "name": "home"}) == (200, {"ok": True})
     s = state(url)
-    assert s["targets"] == [{"name": "oven1", "tag": 1, "oven": "oven1"}] and s["poses"] == []   # old target keeps its oven
+    assert s["targets"] == [{"name": "oven1", "tag": 1, "oven": "oven1", "mission": None}] and s["poses"] == []   # old target keeps its oven
     assert s["ovens"] == ["oven1", "oven2"]
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"})[0] == 404
     assert call(url + "/api/delete", "POST", {"kind": "../etc", "name": "x"})[0] == 400
@@ -171,3 +171,15 @@ def test_update_pulls_and_restarts_only_on_change(server, monkeypatch):
         call(url + "/api/update", "POST", {})
         assert wait_until(lambda: not ctl.busy())
         assert state(url)["job"]["state"] == expected_state and exits == expected_exits
+
+
+def test_set_station_mission_without_reteaching(server):
+    url, _ = server
+    (config.DATA / "targets.json").write_text(json.dumps({"oven1": {"tag": 1, "base_tag": [1]}, "slot1": {"tag": None}}))
+    assert call(url + "/api/mission", "POST", {"name": "oven1", "mission": "go to oven1"}) == (200, {"ok": True})
+    t = json.loads((config.DATA / "targets.json").read_text())["oven1"]
+    assert t == {"tag": 1, "base_tag": [1], "mission": "go to oven1"}           # taught data untouched
+    assert call(url + "/api/mission", "POST", {"name": "slot1", "mission": "x"})[0] == 400
+    assert call(url + "/api/mission", "POST", {"name": "nope", "mission": "x"})[0] == 404
+    assert call(url + "/api/mission", "POST", {"name": "oven1", "mission": ""}) == (200, {"ok": True})
+    assert json.loads((config.DATA / "targets.json").read_text())["oven1"]["mission"] is None

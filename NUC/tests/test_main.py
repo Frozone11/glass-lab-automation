@@ -12,7 +12,8 @@ from ur5.arm import save
 def data(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
     monkeypatch.setattr(config, "OVENS", {"oven1": {}, "oven2": {}})
-    save("targets", {"oven1": {"tag": 1}, "slot1": {"tag": None}})
+    save("targets", {"oven1": {"tag": 1, "mission": "go to oven1"}, "oven2": {"tag": 2, "mission": "go to oven2"},
+                     "table": {"tag": 3}, "slot1": {"tag": None}, "slot2": {"tag": None}})
     save("poses", {"home": [0] * 6})
 
 
@@ -112,3 +113,75 @@ def test_hardware_error_names_the_line():
     runner = main.Runner(lambda: Broken(), None, None, lambda line: None, threading.Event(), None)
     with pytest.raises(RuntimeError, match="line 7: protective stop"):
         runner.run("test", [(7, ["home"])])
+
+
+def queue_runner(calls):
+    arm, mir = Recorder(calls, "arm"), Recorder(calls, "mir")
+    return main.Runner(lambda: arm, mir, lambda name: Recorder(calls, name), lambda line: None, threading.Event(), None)
+
+
+def moves(calls):
+    """Only the interesting calls: drives, picks and places (not the go-home after each)."""
+    return [c[1:] for c in calls if c[1] in ("run_mission", "pick", "place")]
+
+
+def test_heat_two_crucibles_in_parallel_shortest_fetched_first():
+    calls = []
+    steps, errors = main.check_recipe_text("say go\nheat slot1 oven1 0.4\nheat slot2 oven2 0.1\nsay end")
+    assert errors == []
+    queue_runner(calls).run("test", steps)
+    assert moves(calls) == [
+        ("run_mission", "go to oven1"), ("pick", "slot1"), ("place", "oven1"),        # load 1
+        ("run_mission", "go to oven2"), ("pick", "slot2"), ("place", "oven2"),        # load 2 while 1 heats
+        ("pick", "oven2"), ("place", "slot2"),                                        # 2 is done first; already here
+        ("run_mission", "go to oven1"), ("pick", "oven1"), ("place", "slot1")]        # then 1
+    i = calls.index(("mir", "run_mission", "go to oven1"))
+    assert calls[i - 1] == ("arm", "go", "home")                                      # arm tucked in before driving
+
+
+def test_heat_same_oven_runs_one_after_the_other():
+    calls = []
+    steps, _ = main.check_recipe_text("heat slot1 oven1 0.1\nheat slot2 oven1 0.1")
+    queue_runner(calls).run("test", steps)
+    assert moves(calls) == [("run_mission", "go to oven1"), ("pick", "slot1"), ("place", "oven1"),
+                            ("pick", "oven1"), ("place", "slot1"), ("pick", "slot2"), ("place", "oven1"),
+                            ("pick", "oven1"), ("place", "slot2")]
+
+
+def test_heat_same_crucible_twice_waits_for_it_to_come_back():
+    calls = []
+    steps, _ = main.check_recipe_text("heat slot1 oven1 0.1\nheat slot1 oven2 0.1")
+    queue_runner(calls).run("test", steps)
+    assert moves(calls) == [("run_mission", "go to oven1"), ("pick", "slot1"), ("place", "oven1"),
+                            ("pick", "oven1"), ("place", "slot1"),
+                            ("run_mission", "go to oven2"), ("pick", "slot1"), ("place", "oven2"),
+                            ("pick", "oven2"), ("place", "slot1")]
+
+
+def test_heat_queue_progress_and_stop():
+    seen, abort = [], threading.Event()
+    calls = []
+    runner = queue_runner(calls)
+    runner.abort = abort
+    steps, _ = main.check_recipe_text("say a\nheat slot1 oven1 30\nheat slot2 oven2 30")
+    threading.Timer(0.3, abort.set).start()
+    with pytest.raises(main.Aborted):
+        runner.run("test", steps, lambda i, n, line: seen.append(i))
+    assert seen[:4] == [1, 2, 2, 3]                     # step 2 starts the queue; each load shows its own line
+    assert ("mir", "run_mission", "go to oven2") in calls  # both loaded before the wait
+
+
+@pytest.mark.parametrize("line, error", [
+    ("heat slot1 oven1", "usage: heat SLOT OVEN TIME"),
+    ("heat oven1 oven2 5m", "'oven1' is a station, not a slot"),
+    ("heat slot1 slot2 5m", "'slot2' is a slot, not a station"),
+    ("heat slot1 table 5m", "station 'table' has no MiR mission"),
+    ("heat slot1 oven1 soon", "bad time"),
+    ("heat slot9 oven1 5m", "no taught target 'slot9'"),
+])
+def test_bad_heat_lines(line, error):
+    assert error in main.check_recipe_text(line)[1][0][1]
+
+
+def test_heat_mission_checked_against_the_mir():
+    assert "no MiR mission called 'go to oven1'" in main.check_recipe_text("heat slot1 oven1 5m", ["other"])[1][0][1]

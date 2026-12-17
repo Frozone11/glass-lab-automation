@@ -253,7 +253,8 @@ class UR5:
         if sideways > 5:
             self.log(f"   note: approach was {sideways:.0f} mm off to the side - it will go straight down instead")
         targets = load("targets")
-        targets[name] = {"tag": tag_id, "oven": oven, "base_tag": T_bt.tolist(),
+        targets[name] = {"tag": tag_id, "oven": oven, "mission": targets.get(name, {}).get("mission"),  # keep on re-teach
+                         "base_tag": T_bt.tolist(),
                          "tag_view": tag_view, "tag_clear": tag_clear, "path": path,
                          "approach_height": float(height), "tag_grasp": rel(),
                          "q_view": q_view, "q_clear": q_clear, "path_q": path_q, "q_grasp": q_grasp}

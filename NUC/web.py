@@ -244,6 +244,19 @@ class Controller:
             return self.start({"kind": "setup", "name": f"teach {name}"}, teach)
         raise ApiError(400, f"unknown setup action '{action}'")
 
+    def set_mission(self, name, mission):
+        """Set or change the MiR mission of a taught station - no re-teaching."""
+        if self.busy():
+            raise ApiError(409, "Something is running - finish or stop it first")
+        targets = load("targets")
+        if name not in targets:
+            raise ApiError(404, f"no target '{name}'")
+        if UR5.tag(targets[name]) is None:
+            raise ApiError(400, "Slots ride on the MiR - only stations have a mission.")
+        targets[name]["mission"] = mission or None
+        save("targets", targets)
+        self.log(f"{name}: MiR mission set to '{mission}'" if mission else f"{name}: MiR mission removed")
+
     def delete(self, kind, name):
         if kind not in ("targets", "poses"):
             raise ApiError(400, "kind must be targets or poses")
@@ -283,7 +296,8 @@ class Controller:
             "intrinsics": self.cam.calib_error or "ok",
             "handeye": (config.DATA / "handeye.npy").exists(),
             "poses": sorted(load("poses")),
-            "targets": [{"name": k, "tag": UR5.tag(v), "oven": UR5.oven_of(v)} for k, v in sorted(targets.items())],
+            "targets": [{"name": k, "tag": UR5.tag(v), "oven": UR5.oven_of(v), "mission": v.get("mission")}
+                        for k, v in sorted(targets.items())],
             "ovens": list(config.OVENS),
         }
 
@@ -424,6 +438,8 @@ def make_server(ctl, port=config.WEB_PORT):
                         MiR().pause() if d.get("pause") else MiR().resume()
                     except RuntimeError as e:
                         raise ApiError(502, str(e)) from None
+                elif p[0] == "mission":
+                    ctl.set_mission(str(d.get("name", "")), str(d.get("mission") or "").strip())
                 elif p[0] == "delete":
                     ctl.delete(d.get("kind"), str(d.get("name", "")))
                 elif p[0] == "update":

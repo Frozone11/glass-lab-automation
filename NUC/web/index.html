@@ -533,10 +533,10 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 const $ = (s) => document.querySelector(s);
 const NAME_RE = /^[A-Za-z0-9_-]{1,30}$/;
 const TYPES = {
-  mir: "MiR mission", pick: "Pick", place: "Place", home: "Arm home", gripper: "Gripper", door: "Oven door",
+  mir: "MiR mission", pick: "Pick", place: "Place", heat: "Heat crucible", home: "Arm home", gripper: "Gripper", door: "Oven door",
   wait: "Wait", pause: "Pause for operator", say: "Log note", status: "Log status", comment: "Comment", raw: "Raw line",
 };
-const PALETTE = ["mir", "pick", "place", "home", "gripper", "door", "wait", "pause", "say", "comment"];
+const PALETTE = ["heat", "mir", "pick", "place", "home", "gripper", "door", "wait", "pause", "say", "comment"];
 
 let recipes = [];
 let logSeq = 0;
@@ -803,10 +803,12 @@ $("#btn-run").addEventListener("click", () => {
 // ---------- editor ----------
 const ed = { original: null, rows: [], dirty: false, mode: "steps", errors: [], savedText: "" };
 const targetNames = () => last.targets.map((t) => t.name);
+const slotNames = () => last.targets.filter((t) => t.tag == null).map((t) => t.name);
+const stationNames = () => last.targets.filter((t) => t.tag != null).map((t) => t.name);
 
 function defaults(cmd) {
   return {
-    mir: { a: last.hardware.missions[0] || "" }, pick: { a: targetNames()[0] || "" }, place: { a: targetNames()[0] || "" },
+    mir: { a: last.hardware.missions[0] || "" }, heat: { a: slotNames()[0] || "", b: stationNames()[0] || "", c: 10, d: "m" }, pick: { a: targetNames()[0] || "" }, place: { a: targetNames()[0] || "" },
     gripper: { a: "open" }, door: { a: last.ovens[0] || "", b: "open" }, wait: { a: 30, b: "s" },
     pause: { a: "" }, say: { a: "" }, comment: { a: "" }, raw: { a: "" }, home: {}, status: {},
   }[cmd] || {};
@@ -819,6 +821,10 @@ function lineToRow(line) {
   const w = t.split(/\s+/), c = w[0].toLowerCase(), rest = t.slice(w[0].length).trim();
   const lw = w.map((x) => x.toLowerCase());
   if (c === "mir" && rest) return { cmd: "mir", a: rest };
+  if (c === "heat" && w.length === 4) {
+    const m = lw[3].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/);
+    if (m) return { cmd: "heat", a: w[1], b: w[2], c: +m[1], d: m[2] === "min" ? "m" : m[2] || "s" };
+  }
   if ((c === "pick" || c === "place") && w.length === 2) return { cmd: c, a: w[1] };
   if (c === "gripper" && w.length === 2 && ["open", "close"].includes(lw[1])) return { cmd: c, a: lw[1] };
   if (c === "door" && w.length === 3 && ["open", "close"].includes(lw[2])) return { cmd: c, a: lw[1], b: lw[2] };
@@ -834,6 +840,7 @@ function rowToLine(r) {
   switch (r.cmd) {
     case "mir": case "pick": case "place": case "gripper": return `${r.cmd} ${r.a}`;
     case "door": return `door ${r.a} ${r.b}`;
+    case "heat": return `heat ${r.a} ${r.b} ${r.c}${r.d}`;
     case "wait": return `wait ${r.a}${r.b}`;
     case "pause": case "say": return `${r.cmd} ${r.a || ""}`.trim();
     case "comment": return r.a ? `# ${r.a}` : "";
@@ -863,6 +870,10 @@ function argWidgets(r) {
     case "mir": return [selectEl(choices(last.hardware.missions, r.a), r.a, set("a"))];
     case "pick": case "place": return [selectEl(choices(targetNames(), r.a), r.a, set("a"))];
     case "gripper": return [selectEl({ open: "Open", close: "Close" }, r.a, set("a"))];
+    case "heat": return [selectEl(choices(slotNames(), r.a), r.a, set("a")), h("span", { class: "unit" }, "into"),
+      selectEl(choices(stationNames(), r.b), r.b, set("b")), h("span", { class: "unit" }, "for"),
+      h("input", { type: "number", min: 0, step: "any", value: r.c, oninput: set("c", true), "aria-label": "Duration" }),
+      selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.d, set("d"))];
     case "door": return [selectEl(choices(last.ovens, r.a), r.a, set("a")), selectEl({ open: "Open", close: "Close" }, r.b, set("b"))];
     case "wait": return [h("input", { type: "number", min: 0, step: "any", value: r.a, oninput: set("a", true), "aria-label": "Duration" }),
       selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.b, set("b"))];
@@ -1049,7 +1060,7 @@ function teachForm() {
   $("#t-tag-box").hidden = $("#t-door-box").hidden = slot;
   $("#t-hint").textContent = slot
     ? "Slot: a crucible holder on the MiR. Fixed to the arm, so no tag or camera. Teach asks for: waypoints (Done when finished), approach straight above the slot, grasp."
-    : "Station: park the MiR so the tag is in view from the search pose. Teach asks for: close view, (door control: clear pose, then the door opens), waypoints (Done when finished), approach straight above the spot, grasp. Without door control the oven is treated as always open.";
+    : "Station: park the MiR so the tag is in view from the search pose. Teach asks for: close view, (door control: clear pose, then the door opens), waypoints (Done when finished), approach straight above the spot, grasp. Without door control the oven is treated as always open. Set its MiR mission in the list below (needed for heat steps; can be changed any time).";
 }
 $("#t-kind").addEventListener("change", teachForm);
 teachForm();
@@ -1070,7 +1081,7 @@ function renderSetup(s) {
     $("#t-oven").textContent = "";
     $("#t-oven").append(h("option", { value: "" }, "none (door always open)"), ...s.ovens.map((o) => h("option", { value: o }, o)));
   }
-  const key = JSON.stringify([s.targets, s.poses, s.intrinsics, s.handeye, s.busy, s.ovens]);
+  const key = JSON.stringify([s.targets, s.poses, s.intrinsics, s.handeye, s.busy, s.ovens, s.hardware.missions]);
   if (key === setupKey) return;
   setupKey = key;
   const ok = (good, text) => h("span", { class: good ? "ok-text" : "bad-text" }, text);
@@ -1095,8 +1106,15 @@ function renderSetup(s) {
   tt.textContent = mt.textContent = "";
   if (!s.targets.length) for (const t of [tt, mt]) t.append(h("tr", {}, h("td", { class: "muted" }, "No targets yet - teach one in Setup.")));
   for (const t of s.targets) {
+    const opts = { "": "no MiR mission" };
+    for (const m of s.hardware.missions) opts[m] = m;
+    if (t.mission && !(t.mission in opts)) opts[t.mission] = `${t.mission} (not found on the MiR)`;
+    const mission = t.tag == null ? "" : h("label", { class: "inline" }, "MiR mission ",
+      selectEl(opts, t.mission || "", (e) => post("mission", { name: t.name, mission: e.target.value })));
+    if (mission) mission.querySelector("select").disabled = s.busy;
     tt.append(h("tr", {}, h("td", {}, h("b", {}, t.name), " ", h("span", { class: "muted" }, desc(t))),
-      h("td", {}, h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("targets", t.name) }, "✕"))));
+      h("td", {}, mission, " ",
+                  h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("targets", t.name) }, "✕"))));
     mt.append(h("tr", {}, h("td", {}, h("b", {}, t.name), " ", h("span", { class: "muted" }, desc(t))),
       h("td", {}, h("button", { class: "man", disabled: s.busy, onclick: () => sendLine("pick " + t.name) }, "Pick"), " ",
                   h("button", { class: "man", disabled: s.busy, onclick: () => sendLine("place " + t.name) }, "Place"))));

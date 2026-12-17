@@ -16,6 +16,8 @@ HELP = """\
 mir MISSION          drive the MiR (a mission made in the MiR web interface); the arm goes home first
 pick TARGET          pick a crucible at a taught station or slot (opens/closes the door if the station has one)
 place TARGET         place it there
+heat SLOT OVEN TIME  crucible from SLOT into the station OVEN for TIME, then back to SLOT. Consecutive heat lines
+                     run as one queue: crucibles in parallel, one per oven, fetched as soon as their time is up
 home                 arm to the home pose
 gripper open|close
 door OVEN open|close door of an oven in config.OVENS, e.g. door oven2 open
@@ -72,6 +74,29 @@ def check_step(tokens, missions=()):
         oven = UR5.oven_of(targets[args[0]])
         if oven and oven not in config.OVENS:
             raise RecipeError(f"'{args[0]}' uses oven '{oven}', which is not in config.OVENS")
+    elif cmd == "heat":
+        if len(args) != 3:
+            raise RecipeError("usage: heat SLOT OVEN TIME  (e.g. heat slot1 oven1 10m)")
+        slot, oven, duration = args
+        targets = load("targets")
+        for name in (slot, oven):
+            if name not in targets:
+                raise RecipeError(f"no taught target '{name}'")
+        if UR5.tag(targets[slot]) is not None:
+            raise RecipeError(f"'{slot}' is a station, not a slot on the MiR")
+        if UR5.tag(targets[oven]) is None:
+            raise RecipeError(f"'{oven}' is a slot, not a station")
+        mission = targets[oven].get("mission")
+        if not mission:
+            raise RecipeError(f"station '{oven}' has no MiR mission - set it in Setup (target list)")
+        if missions and mission not in missions:
+            raise RecipeError(f"station '{oven}': no MiR mission called '{mission}'")
+        if "home" not in load("poses"):
+            raise RecipeError("no 'home' pose saved - the arm must be tucked in before the MiR drives")
+        oven_name = UR5.oven_of(targets[oven])
+        if oven_name and oven_name not in config.OVENS:
+            raise RecipeError(f"'{oven}' uses oven '{oven_name}', which is not in config.OVENS")
+        parse_duration(duration)
     elif cmd == "home":
         if args:
             raise RecipeError("'home' takes no arguments")
@@ -93,8 +118,8 @@ def check_step(tokens, missions=()):
         if args:
             raise RecipeError("'status' takes no arguments")
     elif cmd not in ("pause", "say"):
-        raise RecipeError(f"unknown command '{cmd}' (use mir, pick, place, home, gripper, door, wait, pause, say, "
-                          f"status)")
+        raise RecipeError(f"unknown command '{cmd}' (use mir, pick, place, heat, home, gripper, door, wait, pause, "
+                          f"say, status)")
 
 
 def check_recipe_text(text, missions=()):
@@ -138,16 +163,66 @@ class Runner:
         wait(msg): show msg on the page and block until Continue/Done"""
         self.arm, self.mir, self.oven, self.log, self.abort, self.wait = arm, mir, oven, log, abort, wait
         self.wait_until = None
+        self.at = None  # MiR mission last run by this runner: no need to drive there again
+
+    def drive(self, mission):
+        if mission == self.at:
+            return
+        self.arm().go("home")  # never drive with the arm out
+        self.mir.run_mission(mission, self.log, self.abort.is_set)
+        self.at = mission
+
+    def move(self, action, target):
+        getattr(self.arm(), action)(target)
+        if "home" in load("poses"):
+            self.arm().go("home")
+
+    def heat(self, jobs, progress=lambda job: None):
+        """Queue of (lineno, slot, station, seconds). Crucibles ride in their slots on the MiR; each station holds one
+        at a time. Fetching a finished crucible always comes first, so nothing heats longer than needed."""
+        pending, inside = list(jobs), {}  # inside: station -> (job, time placed)
+        self.log(f"heat queue: {len(jobs)} crucible(s)")
+        while pending or inside:
+            if self.abort.is_set():
+                raise Aborted("stopped by operator")
+            now = time.time()
+            done = [(t + job[3], st) for st, (job, t) in inside.items() if now >= t + job[3]]
+            if done:
+                station = min(done)[1]
+                (lineno, slot, _, secs), t_in = inside.pop(station)
+                progress(lineno)
+                self.log(f"fetch {slot} from {station}")
+                self.drive(load("targets")[station]["mission"])
+                t_out = time.time()
+                self.move("pick", station)
+                self.log(f"   {slot} was in {station} for {fmt(t_out - t_in)} (planned {fmt(secs)})")
+                self.move("place", slot)
+                continue
+            out = {job[1] for job, _ in inside.values()}  # slots whose crucible is in an oven
+            job = next((j for j in pending if j[2] not in inside and j[1] not in out), None)
+            if job:
+                pending.remove(job)
+                lineno, slot, station, secs = job
+                progress(lineno)
+                self.log(f"load {slot} into {station} for {fmt(secs)}")
+                self.drive(load("targets")[station]["mission"])
+                self.move("pick", slot)
+                self.arm().place(station)
+                inside[station] = (job, time.time())  # the clock starts when the crucible is in
+                self.log(f"   {slot} in {station}, back at {time.strftime('%H:%M:%S', time.localtime(time.time() + secs))}")
+                if "home" in load("poses"):
+                    self.arm().go("home")
+                continue
+            self.sleep(min(t + j[3] for j, t in inside.values()) - time.time())
 
     def execute(self, tokens):
         cmd, args = tokens[0], tokens[1:]
         if cmd == "mir":
-            self.arm().go("home")  # never drive with the arm out
-            self.mir.run_mission(" ".join(args), self.log, self.abort.is_set)
+            self.drive(" ".join(args))
+        elif cmd == "heat":
+            self.heat([(0, args[0], args[1], parse_duration(args[2]))])
         elif cmd in ("pick", "place"):
-            getattr(self.arm(), cmd)(args[0])
-            if "home" in load("poses"):
-                self.arm().go("home")
+            self.move(cmd, args[0])
         elif cmd == "home":
             self.arm().go("home")
         elif cmd == "gripper":
@@ -178,16 +253,32 @@ class Runner:
 
     def run(self, name, steps, progress=lambda i, n, lineno: None):
         self.log(f"recipe {name}: {len(steps)} steps")
-        t0 = time.time()
-        for i, (lineno, tokens) in enumerate(steps, 1):
+        t0, i, n = time.time(), 0, len(steps)
+        index = {lineno: k for k, (lineno, _) in enumerate(steps, 1)}
+        while i < n:
             if self.abort.is_set():
                 raise Aborted("stopped by operator")
-            progress(i, len(steps), lineno)
-            self.log(f"[{i}/{len(steps)}] {' '.join(tokens)}")
+            lineno, tokens = steps[i]
+            group = [steps[i]]
+            while tokens[0] == "heat" and i + len(group) < n and steps[i + len(group)][1][0] == "heat":
+                group.append(steps[i + len(group)])  # consecutive heat lines: one queue
+            progress(i + 1, n, lineno)
             try:
-                self.execute(tokens)
+                if tokens[0] == "heat":
+                    self.log(f"[{i + 1}-{i + len(group)}/{n}] heat queue")
+                    jobs = [(ln, t[1], t[2], parse_duration(t[3])) for ln, t in group]
+                    self.heat(jobs, lambda ln: progress(index[ln], n, ln))
+                else:
+                    self.log(f"[{i + 1}/{n}] {' '.join(tokens)}")
+                    self.execute(tokens)
             except (RuntimeError, OSError) as e:
                 if self.abort.is_set():
                     raise Aborted("stopped by operator") from None
                 raise RuntimeError(f"line {lineno}: {e}") from None
+            i += len(group)
         self.log(f"recipe done in {time.time() - t0:.0f} s")
+
+
+def fmt(seconds):
+    m, s = divmod(round(seconds), 60)
+    return f"{m // 60}:{m % 60:02d}:{s:02d}" if m >= 60 else f"{m}:{s:02d}"
