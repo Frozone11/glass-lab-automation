@@ -424,8 +424,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
         <h2>Arm</h2>
         <div class="btns">
           <button class="man" data-line="home">Home</button>
-          <button class="man" data-look="left">Look left</button>
-          <button class="man" data-look="right">Look right</button>
+          <button class="man" id="man-search">Search pose</button>
           <button class="man" data-line="gripper open">Open gripper</button>
           <button class="man" data-line="gripper close">Close gripper</button>
         </div>
@@ -468,32 +467,26 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
           that pose to set a new one). Redo hand-eye if the camera mount moves.</p>
       </div>
       <div class="group">
-        <h2>2. Search poses</h2>
-        <table class="items" id="search-poses"></table>
-        <p class="hint">A view out over each side of the MiR, at table/oven height. Every station is found from the
-          search pose of its side, so park the MiR with the station's tag in view from it. The arm always goes through
-          <b>home</b> to get to a search pose, never straight from one side to the other.</p>
-      </div>
-      <div class="group">
-        <h2>3. Other poses</h2>
+        <h2>2. Poses</h2>
         <div class="btns">
           <button class="man" data-pose="home">Set home</button>
+          <button class="man" data-pose="search">Set search pose</button>
           <input type="text" id="pose-name" placeholder="other pose" style="width:9em">
           <button class="man" id="pose-save">Save</button>
         </div>
         <p class="hint"><b>home</b>: tucked in over the platform, the MiR only drives with the arm here.
-          <b>board_view</b> is asked for by the hand-eye calibration.</p>
+          <b>search</b>: a view out over the side of the MiR, used to find every station's tag - park the MiR so
+          the tag is in view from it. <b>board_view</b> is asked for by the hand-eye calibration.</p>
         <table class="items" id="poses"></table>
       </div>
       <div class="group wide">
-        <h2>4. Teach a target</h2>
+        <h2>3. Teach a target</h2>
         <div class="btns">
           <input type="text" id="t-name" placeholder="name, e.g. oven1" style="width:12em">
           <select id="t-kind" aria-label="Kind">
             <option value="station">Station (found by its tag)</option>
             <option value="slot">Slot on the MiR (no tag)</option>
           </select>
-          <select id="t-side" aria-label="Side of the MiR"><option value="left">Left side</option><option value="right">Right side</option></select>
           <label class="inline" id="t-tag-box">Tag <input type="number" id="t-tag" min="0" max="49" value="1"></label>
           <label class="inline" id="t-door-box"><input type="checkbox" id="t-door"> Door control (the oven in config.py)</label>
           <button class="man primary" id="t-teach">Teach</button>
@@ -1030,7 +1023,7 @@ document.querySelectorAll("button.man[data-line]").forEach((b) => b.addEventList
 $("#man-go").addEventListener("click", () => $("#man-mission").value && sendLine("mir " + $("#man-mission").value));
 $("#man-mir-pause").addEventListener("click", () => post("mir", { pause: true }));
 $("#man-mir-resume").addEventListener("click", () => post("mir", { pause: false }));
-document.querySelectorAll("button.man[data-look]").forEach((b) => b.addEventListener("click", () => post("setup", { action: "search", side: b.dataset.look })));
+$("#man-search").addEventListener("click", () => post("setup", { action: "search" }));
 $("#man-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const line = $("#man-line").value.trim();
@@ -1044,17 +1037,17 @@ $("#pose-save").addEventListener("click", () => post("setup", { action: "save_po
 $("#btn-update").addEventListener("click", () => confirm("Pull the latest code from git and restart?") && post("update"));
 function teachForm() {
   const slot = $("#t-kind").value === "slot";
-  $("#t-tag-box").hidden = $("#t-door-box").hidden = $("#t-side").hidden = slot;
+  $("#t-tag-box").hidden = $("#t-door-box").hidden = slot;
   $("#t-hint").textContent = slot
     ? "Slot: a crucible holder on the MiR. Fixed to the arm, so no tag or camera. Teach asks for: waypoints (Done when finished), approach straight above the slot, grasp."
-    : "Station: pick the side of the MiR it is on, and park so the tag is in view from that side's search pose. Teach asks for: close view, (door control: clear pose, then the door opens), waypoints (Done when finished), approach straight above the spot, grasp. Without door control the oven is treated as always open.";
+    : "Station: park the MiR so the tag is in view from the search pose. Teach asks for: close view, (door control: clear pose, then the door opens), waypoints (Done when finished), approach straight above the spot, grasp. Without door control the oven is treated as always open.";
 }
 $("#t-kind").addEventListener("change", teachForm);
 teachForm();
 $("#t-teach").addEventListener("click", () => {
   const slot = $("#t-kind").value === "slot";
   post("setup", { action: "teach", name: $("#t-name").value.trim(), tag: slot ? null : Number($("#t-tag").value),
-                  door: !slot && $("#t-door").checked, side: slot ? null : $("#t-side").value });
+                  door: !slot && $("#t-door").checked });
 });
 function del(kind, name) {
   if (confirm(`Delete ${kind.slice(0, -1)} "${name}"?`)) post("delete", { kind, name });
@@ -1070,22 +1063,13 @@ function renderSetup(s) {
   cs.textContent = "";
   cs.append("Camera: ", ok(s.intrinsics === "ok", s.intrinsics === "ok" ? "calibrated" : s.intrinsics), h("br"),
             "Hand-eye: ", ok(s.handeye, s.handeye ? "calibrated" : "not done"));
-  const sp = $("#search-poses");
-  sp.textContent = "";
-  for (const side of ["left", "right"]) {
-    const name = "search_" + side, saved = s.poses.includes(name);
-    sp.append(h("tr", {}, h("td", {}, h("b", {}, `Look ${side}`), " ", ok(saved, saved ? "set" : "not set")),
-      h("td", {}, h("button", { class: "man", disabled: s.busy, onclick: () => post("setup", { action: "save_pose", name }) }, `Set look ${side}`), " ",
-                  h("button", { class: "man", disabled: s.busy || !saved, onclick: () => post("setup", { action: "search", side }) }, "Go"))));
-  }
-  const poses = $("#poses"), others = s.poses.filter((p) => !p.startsWith("search_"));
+  const poses = $("#poses");
   poses.textContent = "";
-  if (!others.length) poses.append(h("tr", {}, h("td", { class: "muted" }, "No poses saved yet.")));
-  for (const p of others) poses.append(h("tr", {}, h("td", {}, h("b", {}, p)),
+  if (!s.poses.length) poses.append(h("tr", {}, h("td", { class: "muted" }, "No poses saved yet.")));
+  for (const p of s.poses) poses.append(h("tr", {}, h("td", {}, h("b", {}, p)),
     h("td", {}, h("button", { class: "man", disabled: s.busy, title: `Joint move to ${p}`, onclick: () => post("setup", { action: "go", name: p }) }, "Go"), " ",
                 h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("poses", p) }, "✕"))));
-  const desc = (t) => t.tag == null ? "slot on the MiR"
-    : `station, ${t.side ? t.side + " side" : "no side, re-teach"}, tag ${t.tag}${t.door ? ", door control" : ""}`;
+  const desc = (t) => t.tag == null ? "slot on the MiR" : `station, tag ${t.tag}${t.door ? ", door control" : ""}`;
   const tt = $("#targets"), mt = $("#man-targets");
   tt.textContent = mt.textContent = "";
   if (!s.targets.length) for (const t of [tt, mt]) t.append(h("tr", {}, h("td", { class: "muted" }, "No targets yet - teach one in Setup.")));

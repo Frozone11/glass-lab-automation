@@ -35,13 +35,10 @@ waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops the oven d
 **Setup tab, once:**
 1. Camera calibration: chessboard, ~20 captures (error < 0.5 px)
 2. Hand-eye calibration: chessboard fixed on the MiR, the arm moves by itself from `board_view` (asked the first time)
-3. **Search poses**: Set look left and Set look right (`search_left` / `search_right`), a view out over each side of
-   the MiR, used to find the tags of the stations on that side. Then set `home` (tucked in, the MiR only drives
-   from here). The arm only ever enters a search pose from `home`, never straight from one side to the other.
-   Stations taught with the old single `search` pose must be re-taught with a side.
+3. Set `home` (tucked in, the MiR only drives from here) and `search` (one view out over the side of the MiR, used
+   to find every station's tag). Every saved pose has a **Go** button.
 4. Teach targets:
-   - **Station** (an oven, a table): pick which side of the MiR it is on, and park so its tag is in view from that
-     side's search pose. Every pick/place there starts from it. Teach asks for a close view,
+   - **Station** (an oven, a table): park the MiR so its tag is in view from `search`. Teach asks for a close view,
      waypoints, the approach straight above the spot and the grasp. Stored relative to the tag, so it follows the
      station wherever the MiR parks. Tick **Door control** for the oven in `config.py`: then a clear pose is taught
      too, and the door opens/closes around every pick/place. Without it the oven is treated as always open.

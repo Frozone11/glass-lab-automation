@@ -146,12 +146,9 @@ APPROACH = to_T([0.803, 0.15, 0.16, np.pi, 0, 0])
 GRASP = to_T([0.8, 0.15, 0.04, np.pi, 0, 0])
 
 
-HOME_Q = fake_q(to_T([0.3, 0, 0.5, np.pi, 0, 0]), 0)
-
-
 def save_search():
     from ur5.arm import save
-    save("poses", {"home": HOME_Q, "search_left": fake_q(SEARCH, 0)})
+    save("poses", {"search": fake_q(SEARCH, 0)})
 
 
 def teach_user(rob, steps):
@@ -183,7 +180,7 @@ def setup(tmp_path, monkeypatch):
     ur = UR5(rob, rob, rob, cam, teach_user(rob, [VIEW, CLEAR, OUT, ENTRANCE, None, APPROACH, GRASP]),
              log=lambda line: None)
     ur.X = X
-    ur.teach("oven1", 0, door=True, side="left")
+    ur.teach("oven1", 0, door=True)
     assert FakeOven.calls == ["open"]           # opened right after the close view, left open
     FakeOven.calls = []
     return ur, rob, cam
@@ -221,7 +218,7 @@ def test_target_without_waypoints(tmp_path, monkeypatch):
     cam = FakeCam(rob, X, yaw([0.5, 0.1, 0.0], 0))
     ur = UR5(rob, rob, rob, cam, teach_user(rob, [VIEW, None, APPROACH, GRASP]), log=lambda line: None)
     ur.X = X
-    ur.teach("spot", 0, side="left")
+    ur.teach("spot", 0)
     rob.moves.clear()
     ur.place("spot")
     assert len(rob.moves) == 4                              # close view, approach, grasp, back up
@@ -235,7 +232,7 @@ def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "GRIP_TIME", 0)
     monkeypatch.setattr("ur5.arm.time.sleep", lambda s: None)
     from ur5.arm import save
-    save("poses", {"home": HOME_Q, "search_left": fake_q(SEARCH, 1)})            # look-left pose: wrist flipped
+    save("poses", {"search": fake_q(SEARCH, 1)})                 # search pose: wrist flipped
     rob = FakeRobot()
     X = to_T([0.0, 0.06, 0.03, 0, 0, 0])
     cam = FakeCam(rob, X, yaw([0.5, 0.1, 0.0], 0))
@@ -250,21 +247,20 @@ def test_runs_use_the_taught_arm_configuration(tmp_path, monkeypatch):
 
     ur = UR5(rob, rob, rob, cam, user, log=lambda line: None)
     ur.X = X
-    ur.teach("table", 0, side="left")
+    ur.teach("table", 0)
     rob.T, rob.branch, rob.joint_moves = to_T([0.3, 0, 0.4, np.pi, 0, 0]), 0, []
     seen = []
     real_moveL = rob.moveL
     rob.moveL = lambda p, *a: (seen.append(rob.branch), real_moveL(p, *a))[1]
     ur.pick("table")
-    assert rob.joint_moves[0] == HOME_Q                         # search poses are entered from home
-    assert rob.joint_moves[1][4] < 0                            # went to the search pose (wrist flipped)
-    assert rob.joint_moves[2][4] > 0                            # close view: joint move to the taught joints first
+    assert rob.joint_moves[0][4] < 0                            # went to the search pose (wrist flipped)
+    assert rob.joint_moves[1][4] > 0                            # close view: joint move to the taught joints first
     assert set(seen) == {0}                                     # every straight move in the taught configuration
     monkeypatch.setattr(config, "ALLOW_CONFIG_SWITCH", False)   # final demo: refuse instead
     rob.joint_moves = []
     with pytest.raises(RuntimeError, match="another configuration"):
         ur.pick("table")
-    assert len(rob.joint_moves) == 2                            # home + search pose - stopped before switching
+    assert len(rob.joint_moves) == 1                            # only the search pose - stopped before switching
 
 
 def test_approach_below_grasp_rejected(tmp_path, monkeypatch):
@@ -276,7 +272,7 @@ def test_approach_below_grasp_rejected(tmp_path, monkeypatch):
     ur = UR5(rob, rob, rob, cam, teach_user(rob, [VIEW, None, GRASP, APPROACH]), log=lambda line: None)
     ur.X = np.eye(4)
     with pytest.raises(RuntimeError, match="above the grasp"):
-        ur.teach("bad", 0, side="left")
+        ur.teach("bad", 0)
     assert not (tmp_path / "targets.json").exists()
 
 
@@ -300,9 +296,7 @@ def test_teach_needs_search_pose(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
     rob = FakeRobot()
     ur = UR5(rob, rob, rob, FakeCam(rob, np.eye(4), np.eye(4)), lambda m: "next", log=lambda line: None)
-    with pytest.raises(RuntimeError, match="no 'search_right' pose"):
-        ur.teach("x", 0, side="right")
-    with pytest.raises(ValueError, match="needs a side"):
+    with pytest.raises(RuntimeError, match="no 'search' pose"):
         ur.teach("x", 0)
 
 
@@ -348,46 +342,6 @@ def test_targets_from_before_mvp3_keep_their_door(tmp_path, monkeypatch):
     from ur5.arm import UR5 as U
     assert U.has_door({"oven": "oven1"}) and not U.has_door({"oven": None}) and U.has_door({"door": True})
     assert U.tag({"tags": [4, 5]}) == 4 and U.tag({"tag": 2}) == 2 and U.tag({"tag": None}) is None
-
-
-def test_station_uses_its_sides_search_pose(setup, monkeypatch):
-    """Two stations on opposite sides: each run starts at its own side's search pose; old ones must be re-taught."""
-    from ur5.arm import load, save
-    ur, rob, cam = setup
-    RIGHT = to_T([0.45, -0.4, 0.6, np.pi, 0, 0])
-    save("poses", {**load("poses"), "search_right": fake_q(RIGHT, 0)})
-    targets = load("targets")
-    assert targets["oven1"]["side"] == "left"
-    targets["old"] = {**targets["oven1"], "side": None}
-    del targets["old"]["side"]
-    targets["oven2"] = {**targets["oven1"], "side": "right"}
-    save("targets", targets)
-    gone = []
-    monkeypatch.setattr(ur, "go", lambda name: (gone.append(name), ur.move("moveJ", load("poses")[name], 1, 1, name)))
-    for name in ("oven1", "oven2"):
-        ur.find(name)
-    assert gone == ["search_left", "search_right"]
-    with pytest.raises(RuntimeError, match="no side.*re-teach"):         # taught with the old single search pose
-        ur.find("old")
-
-
-def test_search_poses_only_from_home(tmp_path, monkeypatch):
-    """Never straight from look right to look left (or back): every search pose is entered from home."""
-    from ur5.arm import save
-    monkeypatch.setattr(config, "DATA", tmp_path)
-    rob = FakeRobot()
-    ur = UR5(rob, rob, rob, None, None, log=lambda line: None)
-    L, R = fake_q(SEARCH, 0), fake_q(to_T([0.45, -0.4, 0.6, np.pi, 0, 0]), 0)
-    save("poses", {"search_left": L, "search_right": R})
-    with pytest.raises(RuntimeError, match="no 'home' pose"):
-        ur.search("left")
-    assert rob.joint_moves == []                                # nothing moved
-    save("poses", {"home": HOME_Q, "search_left": L, "search_right": R})
-    ur.search("right")
-    ur.search("left")
-    ur.go("search_left")
-    ur.go("home")
-    assert rob.joint_moves == [HOME_Q, R, HOME_Q, L, HOME_Q, L, HOME_Q]
 
 
 class FakeBoardCam:

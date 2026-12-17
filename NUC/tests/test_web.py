@@ -89,8 +89,6 @@ def test_bad_requests_rejected(server):
     assert call(url + "/api/setup", "POST", {"action": "teach", "name": "oven1", "tag": 99})[0] == 400
     assert call(url + "/api/setup", "POST", {"action": "teach", "name": "s", "tag": None, "door": True})[0] == 400
     assert call(url + "/api/setup", "POST", {"action": "manual_handeye"})[0] == 400
-    assert call(url + "/api/setup", "POST", {"action": "teach", "name": "oven1", "tag": 1})[0] == 400     # no side
-    assert call(url + "/api/setup", "POST", {"action": "search", "side": "up"})[0] == 400
     assert call(url + "/api/setup", "POST", {"action": "go", "name": "nowhere"})[0] == 400
     assert call(url + "/api/command", "POST", {"line": "pick nothere"})[0] == 400
     assert call(url + "/api/command", "POST", {"line": "home"})[0] == 400       # no home pose saved yet
@@ -150,7 +148,7 @@ def test_delete_target_and_pose(server):
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"}) == (200, {"ok": True})
     assert call(url + "/api/delete", "POST", {"kind": "poses", "name": "home"}) == (200, {"ok": True})
     s = state(url)
-    assert s["targets"] == [{"name": "oven1", "tag": 1, "side": None, "door": True}] and s["poses"] == []   # old target keeps its door
+    assert s["targets"] == [{"name": "oven1", "tag": 1, "door": True}] and s["poses"] == []   # old target keeps its door
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"})[0] == 404
     assert call(url + "/api/delete", "POST", {"kind": "../etc", "name": "x"})[0] == 400
 

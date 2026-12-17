@@ -215,11 +215,8 @@ class Controller:
                 self.arm().save_pose(name)
                 self.log(f"pose '{name}' saved")
             return self.start({"kind": "setup", "name": f"save pose {name}"}, save_pose)
-        side = d.get("side")
         if action == "search":
-            if side not in ("left", "right"):
-                raise ApiError(400, "side: left or right")
-            return self.start({"kind": "setup", "name": f"look {side}"}, lambda: self.arm().search(side))
+            return self.start({"kind": "setup", "name": "go to search pose"}, lambda: self.arm().search())
         if action == "go":
             if name not in load("poses"):
                 raise ApiError(400, f"no pose '{name}'")
@@ -231,11 +228,9 @@ class Controller:
             door = bool(d.get("door"))
             if door and tag is None:
                 raise ApiError(400, "Door control needs a station with a tag, not a slot.")
-            if tag is not None and side not in ("left", "right"):
-                raise ApiError(400, "A station needs a side of the MiR: left or right.")
 
             def teach():
-                self.arm().teach(name, tag, door, side if tag is not None else None)
+                self.arm().teach(name, tag, door)
                 self.log(f"target '{name}' saved")
             return self.start({"kind": "setup", "name": f"teach {name}"}, teach)
         raise ApiError(400, f"unknown setup action '{action}'")
@@ -279,8 +274,7 @@ class Controller:
             "intrinsics": self.cam.calib_error or "ok",
             "handeye": (config.DATA / "handeye.npy").exists(),
             "poses": sorted(load("poses")),
-            "targets": [{"name": k, "tag": UR5.tag(v), "side": v.get("side"),
-                         "door": UR5.has_door(v)} for k, v in sorted(targets.items())],
+            "targets": [{"name": k, "tag": UR5.tag(v), "door": UR5.has_door(v)} for k, v in sorted(targets.items())],
         }
 
 

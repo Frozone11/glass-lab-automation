@@ -114,14 +114,8 @@ class UR5:
         time.sleep(config.GRIP_TIME)
 
     def go(self, name):
-        """Joint move to a pose saved with save_pose (fixed relative to the MiR: home, park, ...).
-        A search pose is only ever entered from home: never straight from one side of the MiR to the other."""
-        poses = load("poses")
-        if name.startswith("search_"):
-            if "home" not in poses:
-                raise RuntimeError(f"no 'home' pose - set it first: the arm only goes to {name} from home")
-            self.move("moveJ", poses["home"], config.JSPEED, config.JACC, f"home (on the way to {name})")
-        self.move("moveJ", poses[name], config.JSPEED, config.JACC, name)
+        """Joint move to a pose saved with save_pose (fixed relative to the MiR: home, search, ...)."""
+        self.move("moveJ", load("poses")[name], config.JSPEED, config.JACC, name)
 
     def save_pose(self, name):
         poses = load("poses")
@@ -212,29 +206,25 @@ class UR5:
         return spread
 
     # ---- tag-relative targets ----
-    def search(self, side):
-        """Go to the search pose for that side of the MiR ('left' / 'right'), fixed to the arm."""
-        if side not in ("left", "right"):
-            raise RuntimeError("this station has no side (taught before look left/right) - re-teach it")
-        if f"search_{side}" not in load("poses"):
-            raise RuntimeError(f"no 'search_{side}' pose yet - set it first (Setup: Search poses, Set look {side})")
-        self.go(f"search_{side}")
+    def search(self):
+        """Go to the search pose (one for all stations, fixed to the arm)."""
+        if "search" not in load("poses"):
+            raise RuntimeError("no 'search' pose yet - set it first (Setup: Set search pose)")
+        self.go("search")
 
-    def teach(self, name, tag_id=None, door=False, side=None):
-        """Station (tag_id given, side 'left' or 'right' of the MiR): from that side's search pose, a close view of the tag, (door: a CLEAR pose out of
+    def teach(self, name, tag_id=None, door=False):
+        """Station (tag_id given): from the search pose, a close view of the tag, (door: a CLEAR pose out of
         the door's way, then the door opens), waypoints on the way in, the approach straight above the spot and the
         grasp pose - all stored relative to the tag.
         Slot (tag_id None): waypoints, approach and grasp in the arm's base frame - no search, tag or camera."""
         if door and tag_id is None:
             raise ValueError("door control needs a station (a tag), not a slot")
-        if tag_id is not None and side not in ("left", "right"):
-            raise ValueError("a station needs a side of the MiR: left or right")
         T_bt, tag_view, q_view = np.eye(4), None, None
         rel = lambda: (inv(T_bt) @ self.tcp()).tolist()
         joints = lambda: list(self.r.getActualQ())  # stored so runs use the same arm configuration as taught
         if tag_id is not None:
-            self.search(side)
-            self.locate(tag_id)  # the MiR must be parked so the tag is in view from that side's search pose
+            self.search()
+            self.locate(tag_id)  # the MiR must be parked so the tag is in view from the search pose
             self.freedrive("CLOSE view: camera ~20-30 cm from the tag, roughly straight on." +
                            (" The door must be closed." if door else ""))
             T_bt = self.locate(tag_id)
@@ -261,7 +251,7 @@ class UR5:
         if sideways > 5:
             self.log(f"   note: approach was {sideways:.0f} mm off to the side - it will go straight down instead")
         targets = load("targets")
-        targets[name] = {"tag": tag_id, "side": side if tag_id is not None else None, "door": door, "base_tag": T_bt.tolist(),
+        targets[name] = {"tag": tag_id, "door": door, "base_tag": T_bt.tolist(),
                          "tag_view": tag_view, "tag_clear": tag_clear, "path": path,
                          "approach_height": float(height), "tag_grasp": rel(),
                          "q_view": q_view, "q_clear": q_clear, "path_q": path_q, "q_grasp": q_grasp}
@@ -283,7 +273,7 @@ class UR5:
         """Search pose, find the tag, then refine from the taught close view; returns the tag pose in the base frame.
         Wherever the MiR parked: if the tag is seen, it tries (a pose out of reach stops the move)."""
         t = load("targets")[name]
-        self.search(t.get("side"))
+        self.search()
         T_bt = self.locate(self.tag(t))
         self.log("   tag found: " + parking(np.array(t["base_tag"]), T_bt))
         self.goto(T_bt @ np.array(t["tag_view"]), t.get("q_view"), config.SPEED * 3, "close view")
