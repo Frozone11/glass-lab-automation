@@ -22,6 +22,9 @@ OVENS = {
     "oven1": {"host": "192.168.12.50", "key": "oven_control"},
     "oven2": {"host": "192.168.12.51", "key": "oven_control"},   # the simulated oven: set its real address
 }
+OVEN_TEMP_STEP = 50        # °C per press of the oven's up/down button (the ESP32 can only press them)
+OVEN_PRESS_TIME = 0.6      # s per press (PRESS_MS + RELEASE_MS on the ESP32)
+OVEN_TEMP_MAX = 1500       # sanity limit for heat steps, °C
 OVEN_DOOR_TIMEOUT = 30          # s to wait for a door move, must be longer than a full move
 
 # MiR100 REST API. User/password as in the MiR web interface (factory default often admin / admin).

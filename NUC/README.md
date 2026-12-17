@@ -51,7 +51,7 @@ waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops all oven d
 |---|---|
 | `mir MISSION` | `mir go to oven1` (a mission from the MiR web interface; the arm goes home first) |
 | `pick TARGET` / `place TARGET` | `pick slot1`, `place oven1` (the arm goes home afterwards) |
-| `heat SLOT OVEN TIME` | `heat slot1 oven1 10m`: crucible from the slot into the oven, back when the time is up |
+| `heat SLOT OVEN TIME TEMP` | `heat slot1 oven1 10m 1250`: oven to 1250 °C, crucible in, back when the time is up |
 | `home` | arm to the home pose |
 | `gripper open` / `gripper close` | |
 | `door OVEN open` / `door OVEN close` | `door oven2 open` (an oven in `config.OVENS`) |
@@ -62,7 +62,8 @@ waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops all oven d
 
 **Heat queue:** consecutive `heat` lines run as one queue. Crucibles ride in their slots on the MiR, each oven
 holds one at a time, and a crucible whose time is up is always fetched first, before anything else is loaded.
-The clock starts when the crucible is placed; the log shows the actual time in the oven. The MiR drives with the
+The oven's temperature is set (button presses, `OVEN_TEMP_STEP` °C each, checked afterwards) when its crucible is
+loaded, so the station must be linked to an oven. The clock starts when the crucible is placed; the log shows the actual time in the oven. The MiR drives with the
 station's **MiR mission**: set it (or change it any time, no re-teaching) in Setup's target list.
 
 The whole recipe is checked (targets taught, missions exist, home pose saved) before anything moves.

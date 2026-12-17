@@ -650,13 +650,13 @@ function renderHardware(s) {
   if (box.dataset.key !== s.ovens.join()) {      // one readout per oven in config.OVENS
     box.dataset.key = s.ovens.join();
     box.textContent = "";
-    for (const name of s.ovens) box.append(h("div", { class: "readout", id: "ro-oven-" + name }, h("span", {}, name + " door"), h("b", {}, "–")));
+    for (const name of s.ovens) box.append(h("div", { class: "readout", id: "ro-oven-" + name }, h("span", {}, name + " door"), h("b", {}, "–"), h("small")));
   }
   for (const name of s.ovens) {
     const o = (hw.ovens || {})[name];
-    if (!o) setReadout("ro-oven-" + name, "–");
-    else if (o.error) setReadout("ro-oven-" + name, "offline", undefined, o.error);
-    else setReadout("ro-oven-" + name, o);
+    if (!o) setReadout("ro-oven-" + name, "–", "");
+    else if (o.error) setReadout("ro-oven-" + name, "offline", "", o.error);
+    else setReadout("ro-oven-" + name, o.door, `${o.temp} °C`);
   }
   if (!u) { setReadout("ro-ur5", "–"); setReadout("ro-safety", "–"); }
   else if (u.error) { setReadout("ro-ur5", "offline", undefined, u.error); setReadout("ro-safety", "offline", undefined, u.error); }
@@ -808,7 +808,7 @@ const stationNames = () => last.targets.filter((t) => t.tag != null).map((t) => 
 
 function defaults(cmd) {
   return {
-    mir: { a: last.hardware.missions[0] || "" }, heat: { a: slotNames()[0] || "", b: stationNames()[0] || "", c: 10, d: "m" }, pick: { a: targetNames()[0] || "" }, place: { a: targetNames()[0] || "" },
+    mir: { a: last.hardware.missions[0] || "" }, heat: { a: slotNames()[0] || "", b: stationNames()[0] || "", c: 10, d: "m", e: 1200 }, pick: { a: targetNames()[0] || "" }, place: { a: targetNames()[0] || "" },
     gripper: { a: "open" }, door: { a: last.ovens[0] || "", b: "open" }, wait: { a: 30, b: "s" },
     pause: { a: "" }, say: { a: "" }, comment: { a: "" }, raw: { a: "" }, home: {}, status: {},
   }[cmd] || {};
@@ -821,9 +821,9 @@ function lineToRow(line) {
   const w = t.split(/\s+/), c = w[0].toLowerCase(), rest = t.slice(w[0].length).trim();
   const lw = w.map((x) => x.toLowerCase());
   if (c === "mir" && rest) return { cmd: "mir", a: rest };
-  if (c === "heat" && w.length === 4) {
-    const m = lw[3].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/);
-    if (m) return { cmd: "heat", a: w[1], b: w[2], c: +m[1], d: m[2] === "min" ? "m" : m[2] || "s" };
+  if (c === "heat" && w.length === 5) {
+    const m = lw[3].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/), t = lw[4].match(/^(\d+)(°?c)?$/);
+    if (m && t) return { cmd: "heat", a: w[1], b: w[2], c: +m[1], d: m[2] === "min" ? "m" : m[2] || "s", e: +t[1] };
   }
   if ((c === "pick" || c === "place") && w.length === 2) return { cmd: c, a: w[1] };
   if (c === "gripper" && w.length === 2 && ["open", "close"].includes(lw[1])) return { cmd: c, a: lw[1] };
@@ -840,7 +840,7 @@ function rowToLine(r) {
   switch (r.cmd) {
     case "mir": case "pick": case "place": case "gripper": return `${r.cmd} ${r.a}`;
     case "door": return `door ${r.a} ${r.b}`;
-    case "heat": return `heat ${r.a} ${r.b} ${r.c}${r.d}`;
+    case "heat": return `heat ${r.a} ${r.b} ${r.c}${r.d} ${r.e}`;
     case "wait": return `wait ${r.a}${r.b}`;
     case "pause": case "say": return `${r.cmd} ${r.a || ""}`.trim();
     case "comment": return r.a ? `# ${r.a}` : "";
@@ -873,7 +873,9 @@ function argWidgets(r) {
     case "heat": return [selectEl(choices(slotNames(), r.a), r.a, set("a")), h("span", { class: "unit" }, "into"),
       selectEl(choices(stationNames(), r.b), r.b, set("b")), h("span", { class: "unit" }, "for"),
       h("input", { type: "number", min: 0, step: "any", value: r.c, oninput: set("c", true), "aria-label": "Duration" }),
-      selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.d, set("d"))];
+      selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.d, set("d")), h("span", { class: "unit" }, "at"),
+      h("input", { type: "number", min: 50, step: 50, value: r.e, oninput: set("e", true), "aria-label": "Temperature" }),
+      h("span", { class: "unit" }, "°C")];
     case "door": return [selectEl(choices(last.ovens, r.a), r.a, set("a")), selectEl({ open: "Open", close: "Close" }, r.b, set("b"))];
     case "wait": return [h("input", { type: "number", min: 0, step: "any", value: r.a, oninput: set("a", true), "aria-label": "Duration" }),
       selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.b, set("b"))];

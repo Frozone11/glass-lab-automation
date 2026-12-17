@@ -90,7 +90,8 @@ def poll_hardware(hw):
         ovens = {}
         for name in config.OVENS:
             try:
-                ovens[name] = Oven(name).door(timeout=1)
+                oven = Oven(name)
+                ovens[name] = {"door": oven.door(timeout=1), "temp": oven.temp(timeout=1)}
             except Exception as e:
                 ovens[name] = {"error": str(e)}
         hw["ovens"] = ovens

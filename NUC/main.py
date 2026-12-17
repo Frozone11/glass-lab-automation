@@ -16,7 +16,8 @@ HELP = """\
 mir MISSION          drive the MiR (a mission made in the MiR web interface); the arm goes home first
 pick TARGET          pick a crucible at a taught station or slot (opens/closes the door if the station has one)
 place TARGET         place it there
-heat SLOT OVEN TIME  crucible from SLOT into the station OVEN for TIME, then back to SLOT. Consecutive heat lines
+heat SLOT OVEN TIME TEMP  e.g. heat slot1 oven1 10m 1250: sets the oven to TEMP °C, puts the crucible from SLOT
+                     into the station OVEN for TIME, then back to SLOT. Consecutive heat lines
                      run as one queue: crucibles in parallel, one per oven, fetched as soon as their time is up
 home                 arm to the home pose
 gripper open|close
@@ -55,6 +56,18 @@ def parse_duration(text):
     return float(m.group(1)) * {"s": 1, "m": 60, "min": 60, "h": 3600}[m.group(2) or "s"]
 
 
+def parse_temp(text):
+    m = re.fullmatch(r"(\d+)(?:°?c)?", text.lower())
+    if not m:
+        raise RecipeError(f"bad temperature '{text}' (use e.g. 1250)")
+    t = int(m.group(1))
+    if not 0 < t <= config.OVEN_TEMP_MAX:
+        raise RecipeError(f"temperature must be 1..{config.OVEN_TEMP_MAX} °C")
+    if t % config.OVEN_TEMP_STEP:
+        raise RecipeError(f"temperature must be a multiple of {config.OVEN_TEMP_STEP} °C (one button press)")
+    return t
+
+
 def check_step(tokens, missions=()):
     """Raise RecipeError if the step can't run. missions: MiR mission names (empty = MiR not reachable, not checked)."""
     cmd, args = tokens[0], tokens[1:]
@@ -75,9 +88,9 @@ def check_step(tokens, missions=()):
         if oven and oven not in config.OVENS:
             raise RecipeError(f"'{args[0]}' uses oven '{oven}', which is not in config.OVENS")
     elif cmd == "heat":
-        if len(args) != 3:
-            raise RecipeError("usage: heat SLOT OVEN TIME  (e.g. heat slot1 oven1 10m)")
-        slot, oven, duration = args
+        if len(args) != 4:
+            raise RecipeError("usage: heat SLOT OVEN TIME TEMP  (e.g. heat slot1 oven1 10m 1250)")
+        slot, oven, duration, temp = args
         targets = load("targets")
         for name in (slot, oven):
             if name not in targets:
@@ -94,9 +107,13 @@ def check_step(tokens, missions=()):
         if "home" not in load("poses"):
             raise RecipeError("no 'home' pose saved - the arm must be tucked in before the MiR drives")
         oven_name = UR5.oven_of(targets[oven])
-        if oven_name and oven_name not in config.OVENS:
+        if not oven_name:
+            raise RecipeError(f"station '{oven}' has no oven linked (Door control when teaching) - can't set its "
+                              f"temperature")
+        if oven_name not in config.OVENS:
             raise RecipeError(f"'{oven}' uses oven '{oven_name}', which is not in config.OVENS")
         parse_duration(duration)
+        parse_temp(temp)
     elif cmd == "home":
         if args:
             raise RecipeError("'home' takes no arguments")
@@ -178,7 +195,7 @@ class Runner:
             self.arm().go("home")
 
     def heat(self, jobs, progress=lambda job: None):
-        """Queue of (lineno, slot, station, seconds). Crucibles ride in their slots on the MiR; each station holds one
+        """Queue of (lineno, slot, station, seconds, °C). Crucibles ride in their slots on the MiR; each station holds one
         at a time. Fetching a finished crucible always comes first, so nothing heats longer than needed."""
         pending, inside = list(jobs), {}  # inside: station -> (job, time placed)
         self.log(f"heat queue: {len(jobs)} crucible(s)")
@@ -189,7 +206,7 @@ class Runner:
             done = [(t + job[3], st) for st, (job, t) in inside.items() if now >= t + job[3]]
             if done:
                 station = min(done)[1]
-                (lineno, slot, _, secs), t_in = inside.pop(station)
+                (lineno, slot, _, secs, _), t_in = inside.pop(station)
                 progress(lineno)
                 self.log(f"fetch {slot} from {station}")
                 self.drive(load("targets")[station]["mission"])
@@ -202,9 +219,10 @@ class Runner:
             job = next((j for j in pending if j[2] not in inside and j[1] not in out), None)
             if job:
                 pending.remove(job)
-                lineno, slot, station, secs = job
+                lineno, slot, station, secs, temp = job
                 progress(lineno)
-                self.log(f"load {slot} into {station} for {fmt(secs)}")
+                self.log(f"load {slot} into {station} for {fmt(secs)} at {temp} °C")
+                self.oven(UR5.oven_of(load("targets")[station])).set_temp(temp, self.log)
                 self.drive(load("targets")[station]["mission"])
                 self.move("pick", slot)
                 self.arm().place(station)
@@ -220,7 +238,7 @@ class Runner:
         if cmd == "mir":
             self.drive(" ".join(args))
         elif cmd == "heat":
-            self.heat([(0, args[0], args[1], parse_duration(args[2]))])
+            self.heat([(0, args[0], args[1], parse_duration(args[2]), parse_temp(args[3]))])
         elif cmd in ("pick", "place"):
             self.move(cmd, args[0])
         elif cmd == "home":
@@ -266,7 +284,7 @@ class Runner:
             try:
                 if tokens[0] == "heat":
                     self.log(f"[{i + 1}-{i + len(group)}/{n}] heat queue")
-                    jobs = [(ln, t[1], t[2], parse_duration(t[3])) for ln, t in group]
+                    jobs = [(ln, t[1], t[2], parse_duration(t[3]), parse_temp(t[4])) for ln, t in group]
                     self.heat(jobs, lambda ln: progress(index[ln], n, ln))
                 else:
                     self.log(f"[{i + 1}/{n}] {' '.join(tokens)}")
