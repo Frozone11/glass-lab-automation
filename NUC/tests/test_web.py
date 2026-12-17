@@ -70,7 +70,7 @@ def state(url):
 def test_page_and_state(server):
     url, _ = server
     code, body = call(url + "/")
-    assert code == 200 and b"GlassLab MVP3" in body
+    assert code == 200 and b"GlassLab MVP4" in body
     s = state(url)
     assert s["camera"] and s["tags_seen"] == [3]
     assert s["job"] is None and s["targets"] == [] and s["handeye"] is False
@@ -123,25 +123,51 @@ def test_stop_ends_a_waiting_job(server):
     assert wait_until(lambda: state(url)["job"]["state"] == "stopped")
 
 
-def test_recipes_save_check_run_delete(server):
+def test_recipes_save_check_run_delete(server, monkeypatch):
     url, ctl = server
-    (config.DATA / "targets.json").write_text(json.dumps({"slot1": {"tag": None}}))
-    assert call(url + "/api/recipes/first", "PUT", {"text": "say hello\npause go on?\nsay bye", "create": True})[0] == 200
+    pulses = []
+    monkeypatch.setattr(web.mvp4.dispenser, "pulse", lambda ch, n, log, stopped: pulses.append((ch, n)))
+    monkeypatch.setattr(config, "PULSE_GAP", 0)
+    (config.DATA / "targets.json").write_text(json.dumps({"slot1": {"tag": None}, "slot2": {"tag": None}}))
+    text = "crucible 1\n  dispense 2\ncrucible 2\n  dispense 3"
+    assert call(url + "/api/recipes/first", "PUT", {"text": text, "create": True})[0] == 200
     assert call(url + "/api/recipes/first", "PUT", {"text": "x", "create": True})[0] == 409
-    assert call(url + "/api/recipes/bad", "PUT", {"text": "pick nowhere", "create": True})[0] == 200  # saved anyway
+    assert call(url + "/api/recipes/bad", "PUT", {"text": "crucible 1\nheat nowhere 1m 1200", "create": True})[0] == 200
     listed = {r["name"]: r for r in call(url + "/api/recipes")[1]}
-    assert listed["first"]["steps"] == 3 and listed["bad"]["errors"][0]["message"] == "no taught target 'nowhere'"
+    assert listed["first"]["steps"] == 4 and listed["bad"]["errors"][0]["message"] == "no taught target 'nowhere'"
     assert call(url + "/api/run", "POST", {"name": "bad"})[0] == 400               # problems: refused before moving
-    assert call(url + "/api/validate", "POST", {"text": "pick slot1"})[1] == {"steps": 1, "errors": []}
+    assert call(url + "/api/validate", "POST", {"text": "crucible 2\ndispense 1"})[1] == {"steps": 2, "errors": []}
     assert call(url + "/api/run", "POST", {"name": "first"}) == (200, {"ok": True})
-    assert wait_until(lambda: state(url)["job"]["state"] == "waiting")
-    assert state(url)["job"]["step"] == 2 and state(url)["job"]["prompt"] == "go on?"
-    call(url + "/api/answer", "POST", {"key": "next"})
     assert wait_until(lambda: state(url)["job"]["state"] == "done")
-    assert any("note: bye" in line for _, line in ctl.log.lines)
+    assert pulses == [(1, 2), (2, 3)]
+    crucibles = {c["name"]: c for c in state(url)["crucibles"]}
+    assert crucibles["1"]["mg"] == 2400 and crucibles["2"]["mg"] == 3600 and crucibles["2"]["slot"] == "slot2"
     assert call(url + "/api/recipes/first", "DELETE")[0] == 200
     assert [r["name"] for r in call(url + "/api/recipes")[1]] == ["bad"]
 
+
+def test_mir_map_fetched_once(server, monkeypatch):
+    url, ctl = server
+    assert call(url + "/api/map")[0] == 503                                       # no MiR position yet
+    fetched = []
+    monkeypatch.setattr(web.MiR, "map", lambda self, guid: fetched.append(guid) or {"guid": guid, "png": "abc",
+                                                                                    "resolution": 0.05})
+    ctl.hw["mir"] = {"x": 3.2, "y": 1.5, "map_id": "g1"}
+    assert call(url + "/api/map")[1]["guid"] == "g1"
+    call(url + "/api/map")
+    assert fetched == ["g1"]
+
+
+def test_manual_crucible_commands(server, monkeypatch):
+    url, ctl = server
+    (config.DATA / "targets.json").write_text(json.dumps({"slot1": {"tag": None}, "oven1": {"tag": 1, "oven": "oven1"},
+                                                         "plate1": {"tag": 3, "pour": True}}))
+    assert call(url + "/api/command", "POST", {"line": "load 1 plate1"})[0] == 400  # a pour spot is not an oven
+    assert call(url + "/api/command", "POST", {"line": "mark 1 oven1"}) == (200, {"ok": True})
+    assert wait_until(lambda: not ctl.busy())
+    assert {c["name"]: c for c in state(url)["crucibles"]}["1"]["where"] == "oven1"
+    assert call(url + "/api/setup", "POST", {"action": "teach", "name": "p", "tag": 3, "pour": True,
+                                             "oven": "oven1"})[0] == 400                  # pour spot with an oven
 
 def test_delete_target_and_pose(server):
     url, _ = server
@@ -150,7 +176,7 @@ def test_delete_target_and_pose(server):
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"}) == (200, {"ok": True})
     assert call(url + "/api/delete", "POST", {"kind": "poses", "name": "home"}) == (200, {"ok": True})
     s = state(url)
-    assert s["targets"] == [{"name": "oven1", "tag": 1, "oven": "oven1", "mission": None}] and s["poses"] == []   # old target keeps its oven
+    assert s["targets"] == [{"name": "oven1", "tag": 1, "oven": "oven1", "mission": None, "pour": False}] and s["poses"] == []   # old target keeps its oven
     assert s["ovens"] == ["oven1", "oven2"]
     assert call(url + "/api/delete", "POST", {"kind": "targets", "name": "slot1"})[0] == 404
     assert call(url + "/api/delete", "POST", {"kind": "../etc", "name": "x"})[0] == 400

@@ -41,7 +41,11 @@ def fake_mir(monkeypatch):
             path = self.path.removeprefix("/api/v2.0.0")
             if method == "GET" and path == "/status":
                 return self.reply(200, {"state_text": {3: "Ready", 4: "Pause"}[state["state_id"]],
-                                        "battery_percentage": 87.5, "mission_text": "Waiting"})
+                                        "battery_percentage": 87.5, "mission_text": "Waiting",
+                                        "position": {"x": 12.5, "y": 7.25, "orientation": 90.0}, "map_id": "m1"})
+            if method == "GET" and path == "/maps/m1":
+                return self.reply(200, {"name": "lab", "map": "iVBORw0KGgo=", "resolution": 0.05,
+                                        "origin_x": -2.0, "origin_y": -3.0})
             if method == "PUT" and path == "/status":
                 state["state_id"] = self.body()["state_id"]
                 state["puts"].append(state["state_id"])
@@ -83,7 +87,10 @@ def fake_mir(monkeypatch):
 
 
 def test_status_and_missions(fake_mir):
-    assert MiR().status() == {"state": "Pause", "battery": 87.5, "mission": "Waiting"}
+    assert MiR().status() == {"state": "Pause", "battery": 87.5, "mission": "Waiting", "x": 12.5, "y": 7.25,
+                              "orientation": 90.0, "map_id": "m1"}
+    assert MiR().map("m1") == {"guid": "m1", "name": "lab", "png": "iVBORw0KGgo=", "resolution": 0.05,
+                               "origin_x": -2.0, "origin_y": -3.0}
     assert MiR().missions() == ["go home", "go to oven1"]
 
 

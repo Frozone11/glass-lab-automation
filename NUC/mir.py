@@ -36,8 +36,16 @@ class MiR:
 
     def status(self, timeout=5):
         s = self._req("GET", "/status", timeout=timeout)
+        pos = s.get("position") or {}
         return {"state": s.get("state_text"), "battery": s.get("battery_percentage"),
-                "mission": s.get("mission_text")}
+                "mission": s.get("mission_text"), "x": pos.get("x"), "y": pos.get("y"),
+                "orientation": pos.get("orientation"), "map_id": s.get("map_id")}
+
+    def map(self, guid, timeout=10):
+        """The map the MiR drives on: base64 PNG, metres per pixel, and the world position of its lower-left corner."""
+        m = self._req("GET", f"/maps/{guid}", timeout=timeout)
+        return {"guid": guid, "name": m.get("name"), "png": m.get("map"), "resolution": m.get("resolution"),
+                "origin_x": m.get("origin_x"), "origin_y": m.get("origin_y")}
 
     def missions(self, timeout=5):
         return sorted(m["name"] for m in self._req("GET", "/missions", timeout=timeout))

@@ -1,6 +1,8 @@
-"""MVP3 web interface on the NUC:  python web.py   then open http://<NUC-IP>:8000
+"""MVP4 web interface on the NUC:  python web.py   then open http://<NUC-IP>:8000
 
-Run recipes, edit them, control MiR / arm / oven doors by hand, calibrate and teach, read logs - all from one page.
+The developer page: run crucible recipes, edit them, watch the crucibles and the MiR on its map, control everything
+by hand, calibrate and teach, read logs, update from git. (The lab-user and Morten pages will be trimmed views of
+the same API.)
 One job (a recipe, a manual command or a setup step) runs at a time in a worker thread. When a job needs the
 operator it calls wait(msg): the page shows the message with Continue / Done and the job blocks until one is
 pressed. STOP always works. Started on boot by glaslab.service; the Update button pulls from git and restarts.
@@ -22,7 +24,8 @@ import cv2
 import numpy as np
 
 import config
-import main as mvp3
+import dispenser
+import main as mvp4
 from mir import MiR
 from oven import Oven
 from ur5.arm import UR5, load, save
@@ -95,6 +98,10 @@ def poll_hardware(hw):
             except Exception as e:
                 ovens[name] = {"error": str(e)}
         hw["ovens"] = ovens
+        try:
+            hw["dispensers"] = dispenser.status(timeout=1)
+        except Exception as e:
+            hw["dispensers"] = {"error": str(e)}
         if n % 15 == 0:  # mission list every ~30 s
             try:
                 hw["missions"] = MiR().missions(timeout=2)
@@ -113,7 +120,9 @@ class Controller:
         self.job, self.thread, self.ur, self.runner = None, None, None, None
         self.abort = threading.Event()
         self.answers = queue.Queue()
-        self.hw = {"mir": None, "ovens": {}, "ur5": None, "missions": []}
+        self.hw = {"mir": None, "ovens": {}, "ur5": None, "dispensers": None, "missions": []}
+        self.plant = mvp4.Plant()
+        self.maps = {}  # MiR map guid -> map (fetched once)
 
     # --- jobs ---
     def busy(self):
@@ -137,7 +146,7 @@ class Controller:
             job["state"] = "done"
             self.log(f"== {job['name']} finished")
         except Exception as e:
-            stopped = self.abort.is_set() or isinstance(e, mvp3.Aborted)
+            stopped = self.abort.is_set() or isinstance(e, mvp4.Aborted)
             job.update(state="stopped" if stopped else "error", message="stopped by operator" if stopped else str(e))
             self.log(f"STOPPED: {job['name']}" if stopped else f"ERROR: {e}")
         finally:
@@ -160,7 +169,7 @@ class Controller:
         answer = self.answers.get()
         self.job.update(state="running", prompt="")
         if answer == "stop":
-            raise mvp3.Aborted("stopped by operator")
+            raise mvp4.Aborted("stopped by operator")
         return answer
 
     def answer(self, key):
@@ -185,23 +194,23 @@ class Controller:
                 self.log(f"   {name}: could not stop ({e})")
 
     def _runner(self):
-        self.runner = mvp3.Runner(self.arm, MiR(), Oven, self.log, self.abort, self.wait)
+        self.runner = mvp4.Runner(self.arm, MiR(), Oven, self.log, self.abort, self.wait, self.plant)
         return self.runner
 
     # --- what the page can start ---
     def run_recipe(self, name):
         if not NAME.match(name):
             raise ApiError(400, "Bad recipe name.")
-        steps = mvp3.load_recipe(name, self.hw["missions"])  # RecipeError -> 400 before anything moves
+        programs, steps = mvp4.load_recipe(name, self.hw["missions"])  # RecipeError -> 400 before anything moves
         job = {"kind": "recipe", "name": name, "step": 0, "total": len(steps),
                "steps": [{"line": n, "text": " ".join(t)} for n, t in steps]}
-        self.start(job, lambda: self._runner().run(name, steps, lambda i, n, line: job.update(step=i)))
+        self.start(job, lambda: self._runner().run(name, programs, steps, lambda i, n, line: job.update(step=i)))
 
     def command(self, line):
-        tokens = mvp3.parse_line(line)
+        tokens = mvp4.parse_line(line)
         if not tokens:
             raise ApiError(400, "Type a command, for example: gripper open")
-        mvp3.check_step(tokens, self.hw["missions"])
+        mvp4.check_step(tokens, self.hw["missions"])
         text = " ".join(tokens)
         self.start({"kind": "command", "name": text}, lambda: self._runner().execute(tokens))
 
@@ -239,8 +248,12 @@ class Controller:
             if oven and oven not in config.OVENS:
                 raise ApiError(400, f"no oven '{oven}' in config.OVENS")
 
+            pour = bool(d.get("pour"))
+            if pour and (tag is None or oven):
+                raise ApiError(400, "A pour spot is a station with a tag and no oven.")
+
             def teach():
-                self.arm().teach(name, tag, oven)
+                self.arm().teach(name, tag, oven, pour)
                 self.log(f"target '{name}' saved")
             return self.start({"kind": "setup", "name": f"teach {name}"}, teach)
         raise ApiError(400, f"unknown setup action '{action}'")
@@ -297,10 +310,25 @@ class Controller:
             "intrinsics": self.cam.calib_error or "ok",
             "handeye": (config.DATA / "handeye.npy").exists(),
             "poses": sorted(load("poses")),
-            "targets": [{"name": k, "tag": UR5.tag(v), "oven": UR5.oven_of(v), "mission": v.get("mission")}
-                        for k, v in sorted(targets.items())],
+            "targets": [{"name": k, "tag": UR5.tag(v), "oven": UR5.oven_of(v), "mission": v.get("mission"),
+                         "pour": bool(v.get("pour"))} for k, v in sorted(targets.items())],
             "ovens": list(config.OVENS),
+            "crucibles": [{"name": c, **cfg, **self.plant.crucibles[c]} for c, cfg in config.CRUCIBLES.items()],
+            "mg_per_pulse": config.MG_PER_PULSE,
+            "now": time.time(),
         }
+
+    def mir_map(self):
+        """The map the MiR is on right now (fetched from the MiR once per map)."""
+        guid = (self.hw.get("mir") or {}).get("map_id")
+        if not guid:
+            raise ApiError(503, "MiR position not known (MiR not reachable?)")
+        if guid not in self.maps:
+            try:
+                self.maps[guid] = MiR().map(guid)
+            except RuntimeError as e:
+                raise ApiError(502, str(e)) from None
+        return self.maps[guid]
 
 
 def tags_in(img, show_board=False):
@@ -319,11 +347,11 @@ def tags_in(img, show_board=False):
 def recipe_path(name):
     if not NAME.match(name or ""):
         raise ApiError(400, "Use letters, numbers, - and _ in recipe names (max 30).")
-    return mvp3.RECIPE_DIR / f"{name}.txt"
+    return mvp4.RECIPE_DIR / f"{name}.txt"
 
 
 def recipe_info(path, missions):
-    steps, errors = mvp3.check_recipe_text(path.read_text(encoding="utf-8"), missions)
+    _, steps, errors = mvp4.check_recipe_text(path.read_text(encoding="utf-8"), missions)
     return {"name": path.stem, "steps": len(steps), "modified": path.stat().st_mtime,
             "errors": [{"line": n, "message": m} for n, m in errors]}
 
@@ -333,7 +361,7 @@ def get_recipe(name, missions):
     if not path.is_file():
         raise ApiError(404, f"No recipe called {name}.")
     text = path.read_text(encoding="utf-8")
-    steps, _ = mvp3.check_recipe_text(text, missions)
+    _, steps, _ = mvp4.check_recipe_text(text, missions)
     return {**recipe_info(path, missions), "text": text,
             "step_list": [{"line": n, "text": " ".join(t)} for n, t in steps]}
 
@@ -342,7 +370,7 @@ def save_recipe(name, text, create, missions):
     path = recipe_path(name)
     if create and path.exists():
         raise ApiError(409, f"A recipe called {name} already exists.")
-    mvp3.RECIPE_DIR.mkdir(parents=True, exist_ok=True)
+    mvp4.RECIPE_DIR.mkdir(parents=True, exist_ok=True)
     path.write_text(text.rstrip() + "\n", encoding="utf-8")
     return recipe_info(path, missions)
 
@@ -374,7 +402,7 @@ def make_server(ctl, port=config.WEB_PORT):
             url = urlparse(self.path)
             parts = [unquote(p) for p in url.path.strip("/").split("/") if p]
             try:
-                if method == "GET" and not parts:
+                if method == "GET" and parts in ([], ["dev"]):
                     return self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
                 if method == "GET" and parts == ["stream"]:
                     return self.stream()
@@ -383,7 +411,7 @@ def make_server(ctl, port=config.WEB_PORT):
                 self.send(200, self.api(method, parts[1:], parse_qs(url.query)))
             except ApiError as e:
                 self.send(e.status, {"error": str(e)})
-            except (mvp3.RecipeError, ValueError) as e:
+            except (mvp4.RecipeError, ValueError) as e:
                 self.send(400, {"error": str(e)})
             except Exception as e:
                 ctl.log(f"web error: {e!r}")
@@ -391,11 +419,15 @@ def make_server(ctl, port=config.WEB_PORT):
 
         def api(self, method, p, query):
             route, missions = (method, p[0] if p else "", len(p)), ctl.hw["missions"]
+            if route == ("GET", "map", 1):
+                return ctl.mir_map()
+            if route == ("GET", "help", 1):
+                return {"recipe": mvp4.HELP, "manual": mvp4.MANUAL_HELP}
             if route == ("GET", "state", 1):
                 return ctl.state(int(query.get("since", ["0"])[0]))
             if route == ("GET", "recipes", 1):
-                mvp3.RECIPE_DIR.mkdir(parents=True, exist_ok=True)
-                return [recipe_info(f, missions) for f in sorted(mvp3.RECIPE_DIR.glob("*.txt"),
+                mvp4.RECIPE_DIR.mkdir(parents=True, exist_ok=True)
+                return [recipe_info(f, missions) for f in sorted(mvp4.RECIPE_DIR.glob("*.txt"),
                                                                  key=lambda f: f.stem.lower())]
             if route == ("GET", "recipes", 2):
                 return get_recipe(p[1], missions)
@@ -409,15 +441,15 @@ def make_server(ctl, port=config.WEB_PORT):
                 path.unlink()
                 return {"deleted": p[1]}
             if route == ("POST", "validate", 1):
-                steps, errors = mvp3.check_recipe_text(str(self.body().get("text", "")), missions)
+                _, steps, errors = mvp4.check_recipe_text(str(self.body().get("text", "")), missions)
                 return {"steps": len(steps), "errors": [{"line": n, "message": m} for n, m in errors]}
             if route == ("GET", "logs", 1):
-                files = sorted(mvp3.LOG_DIR.glob("*.log"), key=lambda f: f.stat().st_mtime, reverse=True)
+                files = sorted(mvp4.LOG_DIR.glob("*.log"), key=lambda f: f.stat().st_mtime, reverse=True)
                 return [{"name": f.name, "size": f.stat().st_size, "modified": f.stat().st_mtime} for f in files]
             if route == ("GET", "logs", 2):
-                if not LOGFILE.match(p[1]) or not (mvp3.LOG_DIR / p[1]).is_file():
+                if not LOGFILE.match(p[1]) or not (mvp4.LOG_DIR / p[1]).is_file():
                     raise ApiError(404, "No such log file.")
-                data = (mvp3.LOG_DIR / p[1]).read_bytes()
+                data = (mvp4.LOG_DIR / p[1]).read_bytes()
                 return {"name": p[1], "truncated": len(data) > 300_000,
                         "text": data[-300_000:].decode("utf-8", errors="replace")}
             if method == "POST" and len(p) == 1:
@@ -491,10 +523,10 @@ def make_server(ctl, port=config.WEB_PORT):
 
 
 if __name__ == "__main__":
-    mvp3.LOG_DIR.mkdir(parents=True, exist_ok=True)
-    log = Log(mvp3.LOG_DIR / f"web_{time.strftime('%Y%m%d_%H%M%S')}.log")
+    mvp4.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log = Log(mvp4.LOG_DIR / f"web_{time.strftime('%Y%m%d_%H%M%S')}.log")
     ctl = Controller(Camera(), log)
     threading.Thread(target=poll_hardware, args=(ctl.hw,), daemon=True).start()
     srv = make_server(ctl)
-    log(f"MVP3 control page on http://localhost:{srv.server_address[1]}")
+    log(f"MVP4 developer page on http://localhost:{srv.server_address[1]}")
     srv.serve_forever()

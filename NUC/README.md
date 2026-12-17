@@ -1,21 +1,26 @@
-# GlasLab MVP3 control (NUC)
+# GlasLab MVP4 control (NUC)
 
-MVP3: the MiR drives around with the UR5, which picks and places crucibles using ArUco tags. Runs on the NUC on the
-MiR (the wrist camera is plugged in there) and is used from a web page, like MVP2.
+MVP4: the MiR carries two crucibles, each in a slot under its own powder dispenser. The UR5 moves them into two
+ovens (one real, one simulated - same API) and pours them out on plates at the end station. Recipes say what happens
+to each crucible; the planner runs them in parallel. Runs on the NUC on the MiR, used from a web page.
+
+Pages: the **developer page** (`/` and `/dev`) does everything. The lab-user page and Morten's page come later as
+trimmed views of the same server.
 
 ```
-web.py           web server + the page's API, live camera, Update button (python web.py)
-main.py          recipes: commands, checking, running (like MVP2's main.py)
-web/index.html   the page: Run, Recipes, Manual control, Setup, Logs
-config.py        all settings (IPs, camera, tag size, gripper outputs, speeds, oven, port)
-ur5/arm.py       UR5: poses, gripper, automatic hand-eye, teach/pick/place for stations and slots
+web.py           web server + API, live camera, MiR map, Update button (python web.py)
+main.py          crucible recipes: checking, the planner, the saved crucible state (plant)
+web/index.html   developer page: Run, Process, Recipes, Manual control, Setup, Logs
+config.py        all settings (IPs, camera, tag size, gripper, speeds, ovens, dispensers, crucibles)
+ur5/arm.py       UR5: poses, gripper, hand-eye, teaching, and carrying crucibles level
 ur5/vision.py    camera, ArUco/chessboard detection, transform math, hand-eye solver
-mir.py           MiR100 REST API: status, missions, pause/continue
-oven.py          oven doors (same ESP32 firmware/API as MVP2), ovens listed in config.OVENS
-tests/           offline tests (fake robot, camera, MiR, oven):  python -m pytest
+mir.py           MiR100 REST API: status + position, missions, map, pause/continue
+oven.py          oven doors and temperature (ESP32, same firmware/API as MVP2)
+dispenser.py     the dual dispenser ESP32 (/pulse1, /pulse2)
+tests/           offline tests (fake robot, camera, MiR, ovens, dispenser):  python -m pytest
 glaslab.service  starts web.py on boot
 mqtt_broker/     separate service: MiR pose to MQTT for Visual Components
-~/glaslab-data/  calibration, taught poses, recipes and logs - per device, not in git
+~/glaslab-data/  calibration, taught poses, recipes, logs, crucible state - per device, not in git
 ```
 
 ## Setup
@@ -24,50 +29,57 @@ uv venv --python 3.12 && source .venv/bin/activate
 uv pip install -r requirements.txt
 python -m pytest
 ```
-Edit `config.py`: `ROBOT_IP`, `CAM`, `TAG_SIZE` and `SQUARE` (measured), `GRIP_OPEN_DO` / `GRIP_CLOSE_DO`,
-`OVENS` (name -> address and key of each oven with door control), `MIR_IP` / `MIR_USER` / `MIR_PASSWORD`.
+Edit `config.py`: `ROBOT_IP`, `CAM`, `TAG_SIZE` and `SQUARE`, gripper outputs, `OVENS` (each oven's address + key),
+`DISPENSER_HOST`, `CRUCIBLES` (crucible name -> dispenser channel + its slot), `MG_PER_PULSE`, MiR address and login.
 
-## Use
-Open http://<NUC-IP>:8000 (http://192.168.12.18:8000 on the MiR network). When a step needs you, the bar at the
-top shows what to do: move the arm with the pendant, then **Continue**. **Done** ends a loop (calibration captures,
-waypoints). **STOP** (or Esc) pauses the MiR, halts the arm and stops all oven doors - the E-stop is still the real one.
+## Teaching (Setup tab)
+1. Camera calibration, then automatic hand-eye calibration.
+2. Set `home` (tucked in; the MiR only drives from here) and `search` (sees the station tags).
+3. Teach targets:
+   - **Slots** `slot1`, `slot2`: the crucible holders under the dispensers. Fixed to the arm, no tag.
+   - **Ovens** (station + Door control = the oven in `config.OVENS`): close view, clear pose, waypoints, approach,
+     grasp - stored relative to the oven's tag.
+   - **Pour spots** `plate1`, `plate2`: both on the end station's one tag. Close view, waypoints, a level approach
+     above the plate, then the tilted POUR pose.
+4. Give every station and pour spot its **MiR mission** in the target list.
 
-**Setup tab, once:**
-1. Camera calibration: chessboard, ~20 captures (error < 0.5 px)
-2. Hand-eye calibration: chessboard fixed on the MiR, the arm moves by itself from `board_view` (asked the first time)
-3. Set `home` (tucked in, the MiR only drives from here) and `search` (one view out over the side of the MiR, used
-   to find every station's tag). Every saved pose has a **Go** button.
-4. Teach targets:
-   - **Station** (an oven, a table): park the MiR so its tag is in view from `search`. Teach asks for a close view,
-     waypoints, the approach straight above the spot and the grasp. Stored relative to the tag, so it follows the
-     station wherever the MiR parks. Pick an oven under **Door control** (from `config.OVENS`): then a clear pose
-     is taught too, and that oven's door opens/closes around every pick/place. With "none" the oven is treated as always open.
-   - **Slot** (crucible holder on the MiR): no tag. Teach asks for waypoints, approach and grasp, stored in the arm's
-     own frame. Re-teach if the holder or the arm is moved on the MiR.
+Waypoints, approaches and grasp poses must be taught with the gripper pointing straight down (within `LEVEL_TOL`,
+5 deg); they are straightened exactly when used. A tilted waypoint is not saved.
 
-**Recipes** (Recipes tab, steps or text), one command per line:
+## Never tilting the crucible
+Load, fetch and pour all work like this:
+1. With an **empty gripper**, the arm goes to the search pose and the station's close view and measures the tag (tilting
+   is fine here). Oven: clear pose, door opens.
+2. The whole carry route is levelled and checked **before** the gripper closes. A tilted pose, or slot and station
+   taught in different arm configurations, stops it here - the crucible is still safely in its place.
+3. The gripper goes down level, closes, and from then on the arm makes **straight moves only** between level poses -
+   so the crucible stays level all the way. The only tilt is the POUR pose itself.
 
-| Command | Example |
-|---|---|
-| `mir MISSION` | `mir go to oven1` (a mission from the MiR web interface; the arm goes home first) |
-| `pick TARGET` / `place TARGET` | `pick slot1`, `place oven1` (the arm goes home afterwards) |
-| `heat SLOT OVEN TIME TEMP` | `heat slot1 oven1 10m 1250`: oven to 1250 °C, crucible in, back when the time is up |
-| `home` | arm to the home pose |
-| `gripper open` / `gripper close` | |
-| `door OVEN open` / `door OVEN close` | `door oven2 open` (an oven in `config.OVENS`) |
-| `wait TIME` | `wait 30`, `wait 5m` |
-| `pause [message]` | waits for Continue |
-| `say message` | note in the log |
-| `status` | MiR and oven status in the log |
+Plain `pick` / `place` (Manual, debugging) do not keep the crucible level.
 
-**Heat queue:** consecutive `heat` lines run as one queue. Crucibles ride in their slots on the MiR, each oven
-holds one at a time, and a crucible whose time is up is always fetched first, before anything else is loaded.
-The oven's temperature is set (button presses, `OVEN_TEMP_STEP` °C each, checked afterwards) when its crucible is
-loaded, so the station must be linked to an oven. The clock starts when the crucible is placed; the log shows the actual time in the oven. The MiR drives with the
-station's **MiR mission**: set it (or change it any time, no re-teaching) in Setup's target list.
+## Recipes
+One program per crucible:
+```
+crucible 1
+  dispense 5            # pulses, ~1.2 g each - the crucible stays in its slot
+  heat oven1 10m 1250   # oven to 1250 °C, crucible in, fetched when 10 min are up
+  pour plate1           # pour out on plate 1, back to its slot
+crucible 2
+  dispense 4
+  heat oven2 15m 900
+  pour plate2
+```
+The planner: (1) a crucible whose time is up is always fetched first; (2) otherwise the next step of the first crucible
+that can go on (an oven holds one crucible at a time); (3) otherwise it waits. Crucibles are assumed empty at the
+start and must be in their slots. The whole recipe is checked first: targets taught, missions set, ovens linked.
 
-The whole recipe is checked (targets taught, missions exist, home pose saved) before anything moves.
-Every command also works by hand in Manual control.
+**Process tab** (what Morten's page will show): each crucible's place, powder in it, temperature, time left, history
+of heats (actual vs. planned); the MiR's live position on its own map.
+
+## Crucible state
+Where each crucible is and how much is in it is saved in `~/glaslab-data/plant.json` on every change. If a move
+fails halfway, the crucible shows **CHECK BY HAND** and nothing moves it until someone puts it right and uses
+**Mark** (and **Empty**) in Manual control.
 
 ## Run on boot and update
 ```bash
@@ -75,11 +87,5 @@ sudo cp glaslab.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now glaslab
 ```
-After that, push to the branch the NUC has checked out and press **Update from git** (Setup tab): it pulls and
-restarts. Taught poses, recipes and logs are in `~/glaslab-data`, so an update never touches them.
-Console logs: `journalctl -u glaslab -f`. The service assumes user `robotlab` and the repo in
-`~/glass-lab-automation`; edit `glaslab.service` if that differs.
-
-The oven door state is stored by the ESP32, not measured. If a door move is interrupted (STOP also stops the door),
-the state becomes `unknown`: bring the door back to fully closed with the raw stepper controls at
-`http://<ESP32 IP>/debug` before running again.
+Push to the branch the NUC has checked out and press **Update from git** (Setup tab). Console logs:
+`journalctl -u glaslab -f`.

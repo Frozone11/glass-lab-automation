@@ -12,6 +12,8 @@ BOARD, SQUARE = (9, 6), 0.025   # chessboard inner corners, square size in metre
 GRIP_OPEN_DO, GRIP_CLOSE_DO = 0, 1   # control box digital outputs wired to the Schunk EGP
 GRIP_TIME = 1.0                      # s to wait for the gripper to finish moving
 
+LEVEL_TOL = 5                   # deg: carried poses tilted less are levelled, more are refused (re-teach)
+POUR_TIME = 5                   # s held tilted over the plate
 APPROACH = 0.10                 # m straight above the grasp pose to come down from / go back up to
 SPEED, ACC = 0.05, 0.2          # linear moves near the object (m/s, m/s^2) - slow until trusted
 JSPEED, JACC = 0.5, 0.5         # joint moves (rad/s, rad/s^2)
@@ -22,6 +24,14 @@ OVENS = {
     "oven1": {"host": "192.168.12.50", "key": "oven_control"},
     "oven2": {"host": "192.168.12.51", "key": "oven_control"},   # the simulated oven: set its real address
 }
+# Powder dispensers on the MiR: one ESP32, two channels (/pulse1, /pulse2). Each crucible lives in the slot (taught
+# target) under its dispenser; recipes say "crucible 1", "crucible 2".
+DISPENSER_HOST, DISPENSER_KEY = "192.168.12.40", "dispenser_control"
+CRUCIBLES = {"1": {"channel": 1, "slot": "slot1"}, "2": {"channel": 2, "slot": "slot2"}}
+MG_PER_PULSE = 1200             # powder per pulse, mg (measured roughly)
+PULSE_GAP = 0.5                 # s between pulses (pulse is 200 ms)
+MAX_PULSES = 50                 # sanity limit per dispense step
+
 OVEN_TEMP_STEP = 50        # °C per press of the oven's up/down button (the ESP32 can only press them)
 OVEN_PRESS_TIME = 0.6      # s per press (PRESS_MS + RELEASE_MS on the ESP32)
 OVEN_TEMP_MAX = 1500       # sanity limit for heat steps, °C

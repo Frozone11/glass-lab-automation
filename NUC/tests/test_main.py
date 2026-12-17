@@ -1,4 +1,4 @@
-"""Recipes: checking and running with a fake arm, MiR and oven:  python -m pytest"""
+"""Recipes and the planner with a fake arm, MiR, ovens and dispenser:  python -m pytest"""
 import threading
 
 import pytest
@@ -7,76 +7,33 @@ import config
 import main
 from ur5.arm import save
 
+RECIPE = """
+crucible 1
+  dispense 2
+  heat oven1 0.3 1250
+  pour plate1
+crucible 2          # the second crucible
+  dispense 1
+  heat oven2 0.1 900C
+  pour plate2
+"""
+
 
 @pytest.fixture(autouse=True)
 def data(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA", tmp_path)
     monkeypatch.setattr(config, "OVENS", {"oven1": {}, "oven2": {}})
-    save("targets", {"oven1": {"tag": 1, "oven": "oven1", "mission": "go to oven1"},
+    save("targets", {"slot1": {"tag": None}, "slot2": {"tag": None},
+                     "oven1": {"tag": 1, "oven": "oven1", "mission": "go to oven1"},
                      "oven2": {"tag": 2, "oven": "oven2", "mission": "go to oven2"},
-                     "table": {"tag": 3, "mission": "go to table"}, "nomis": {"tag": 4, "oven": "oven1"},
-                     "slot1": {"tag": None}, "slot2": {"tag": None}})
+                     "table": {"tag": 4, "mission": "go to table"},
+                     "plate1": {"tag": 3, "pour": True, "mission": "go to end"},
+                     "plate2": {"tag": 3, "pour": True, "mission": "go to end"}})
     save("poses", {"home": [0] * 6})
 
 
-RECIPE = """
-mir go to oven1      # mission names keep their spaces and case
-pick slot1
-place oven1
-door oven2 close
-gripper open
-wait 0.1
-pause check the crucible
-say done
-home
-"""
-
-
-def test_good_recipe():
-    steps, errors = main.check_recipe_text(RECIPE, missions=["go to oven1"])
-    assert errors == []
-    assert [t for _, t in steps][:3] == [["mir", "go", "to", "oven1"], ["pick", "slot1"], ["place", "oven1"]]
-    assert steps[0][0] == 2                                    # line numbers from the file
-
-
-@pytest.mark.parametrize("line, error", [
-    ("jump", "unknown command 'jump'"),
-    ("pick oven9", "no taught target 'oven9'"),
-    ("pick", "usage: pick TARGET"),
-    ("mir go to mars", "no MiR mission called 'go to mars'"),
-    ("door wiggle", "usage: door OVEN open"),
-    ("door oven1", "usage: door OVEN open"),
-    ("door oven9 open", "no oven 'oven9'"),
-    ("gripper", "usage: gripper open"),
-    ("wait soon", "bad time"),
-    ("home now", "takes no arguments"),
-])
-def test_bad_lines(line, error):
-    _, errors = main.check_recipe_text(line, missions=["go to oven1"])
-    assert error in errors[0][1]
-
-
-def test_missions_not_checked_when_mir_unreachable():
-    assert main.check_recipe_text("mir anywhere", missions=[])[1] == []
-
-
-def test_mir_and_home_need_a_home_pose():
-    save("poses", {})
-    assert "no 'home' pose" in main.check_recipe_text("mir go to oven1")[1][0][1]
-    assert "no 'home' pose" in main.check_recipe_text("home")[1][0][1]
-
-
-def test_target_linked_to_a_removed_oven():
-    save("targets", {"oven3": {"tag": 3, "oven": "oven3"}})
-    assert "uses oven 'oven3', which is not in config.OVENS" in main.check_recipe_text("pick oven3")[1][0][1]
-
-
-def test_empty_recipe():
-    assert main.check_recipe_text("# only a comment\n")[1] == [(0, "recipe has no steps")]
-
-
 class Recorder:
-    """Fake arm / MiR / oven: records every call in one shared list."""
+    """Fake arm / MiR / oven: records every call (with its text and number arguments) in one shared list."""
     def __init__(self, calls, name):
         self.calls, self.name = calls, name
 
@@ -84,113 +41,144 @@ class Recorder:
         return lambda *a, **k: self.calls.append((self.name, attr) + tuple(x for x in a if isinstance(x, (str, int))))
 
 
-def test_runner_order():
+@pytest.fixture
+def rig(monkeypatch):
     calls = []
+    monkeypatch.setattr(main.dispenser, "pulse", lambda ch, n, log, stopped: calls.append(("disp", ch, n)))
     arm, mir = Recorder(calls, "arm"), Recorder(calls, "mir")
-    oven = lambda name: Recorder(calls, name)
-    prompts = []
-    runner = main.Runner(lambda: arm, mir, oven, lambda line: None, threading.Event(),
-                         lambda msg: prompts.append(msg) or "next")
-    steps, _ = main.check_recipe_text(RECIPE)
-    runner.run("test", steps)
-    assert calls == [("arm", "go", "home"), ("mir", "run_mission", "go to oven1"),   # arm home before driving
-                     ("arm", "pick", "slot1"), ("arm", "go", "home"),
-                     ("arm", "place", "oven1"), ("arm", "go", "home"),
-                     ("oven2", "close"), ("arm", "gripper"), ("arm", "go", "home")]
-    assert prompts == ["check the crucible"]
+    runner = main.Runner(lambda: arm, mir, lambda name: Recorder(calls, name), lambda line: None,
+                         threading.Event(), lambda msg: "next", main.Plant())
+    return runner, calls
 
 
-def test_stop_during_wait():
-    abort = threading.Event()
-    runner = main.Runner(None, None, None, lambda line: None, abort, None)
-    threading.Timer(0.1, abort.set).start()
-    with pytest.raises(main.Aborted):
-        runner.run("test", [(1, ["wait", "10"])])
+def interesting(calls):
+    return [c for c in calls if c[1] not in ("go",)]  # leave out the arm going home
 
 
-def test_hardware_error_names_the_line():
-    class Broken:
-        def go(self, name):
-            raise RuntimeError("protective stop")
-    runner = main.Runner(lambda: Broken(), None, None, lambda line: None, threading.Event(), None)
-    with pytest.raises(RuntimeError, match="line 7: protective stop"):
-        runner.run("test", [(7, ["home"])])
-
-
-def queue_runner(calls):
-    arm, mir = Recorder(calls, "arm"), Recorder(calls, "mir")
-    return main.Runner(lambda: arm, mir, lambda name: Recorder(calls, name), lambda line: None, threading.Event(), None)
-
-
-def moves(calls):
-    """Only the interesting calls: drives, picks and places (not the go-home after each)."""
-    return [c[1:] for c in calls if c[1] in ("run_mission", "pick", "place")]
-
-
-def test_heat_two_crucibles_in_parallel_shortest_fetched_first():
-    calls = []
-    steps, errors = main.check_recipe_text("say go\nheat slot1 oven1 0.4 1250\nheat slot2 oven2 0.1 900C\nsay end")
+def test_good_recipe():
+    programs, steps, errors = main.check_recipe_text(RECIPE, missions=["go to oven1", "go to oven2", "go to end"])
     assert errors == []
-    queue_runner(calls).run("test", steps)
-    assert moves(calls) == [
-        ("run_mission", "go to oven1"), ("pick", "slot1"), ("place", "oven1"),        # load 1
-        ("run_mission", "go to oven2"), ("pick", "slot2"), ("place", "oven2"),        # load 2 while 1 heats
-        ("pick", "oven2"), ("place", "slot2"),                                        # 2 is done first; already here
-        ("run_mission", "go to oven1"), ("pick", "oven1"), ("place", "slot1")]        # then 1
-    sets = [c for c in calls if c[1] == "set_temp"]
-    assert sets == [("oven1", "set_temp", 1250), ("oven2", "set_temp", 900)]        # one per load, its own oven
-    assert calls.index(("oven1", "set_temp", 1250)) < calls.index(("arm", "place", "oven1"))
+    assert list(programs) == ["1", "2"]
+    assert [t for _, t in programs["1"]] == [["dispense", "2"], ["heat", "oven1", "0.3", "1250"], ["pour", "plate1"]]
+    assert steps[0] == (2, ["crucible", "1"]) and len(steps) == 8                  # headers shown too
+
+
+@pytest.mark.parametrize("text, error", [
+    ("dispense 2", "start with a 'crucible N' line"),
+    ("crucible 7", "no crucible '7'"),
+    ("crucible 1\ncrucible 1", "two programs"),
+    ("crucible 1\ndispense 0", "pulses must be 1..50"),
+    ("crucible 1\ndispense lots", "pulses must be"),
+    ("crucible 1\nheat oven1 10m", "usage: heat OVEN TIME TEMP"),
+    ("crucible 1\nheat plate1 10m 1200", "is a pour spot, not an oven"),
+    ("crucible 1\nheat slot2 10m 1200", "is a slot, not a station"),
+    ("crucible 1\nheat table 10m 1200", "no oven linked"),
+    ("crucible 1\nheat oven1 10m 1225", "multiple of 50"),
+    ("crucible 1\npour oven1", "not a pour spot"),
+    ("crucible 1\nstir 5", "unknown step 'stir'"),
+    ("# nothing", "recipe has no steps"),
+])
+def test_bad_recipes(text, error):
+    errors = main.check_recipe_text(text)[2]
+    assert errors and error in errors[0][1]
+
+
+def test_missing_mission_and_unknown_mission():
+    save("targets", {"slot1": {"tag": None}, "oven1": {"tag": 1, "oven": "oven1"}})
+    assert "has no MiR mission" in main.check_recipe_text("crucible 1\nheat oven1 1m 1200")[2][0][1]
+
+
+def test_planner_runs_two_crucibles_in_parallel(rig):
+    runner, calls = rig
+    programs, steps, _ = main.check_recipe_text(RECIPE)
+    runner.run("test", programs, steps)
+    assert interesting(calls) == [
+        ("disp", 1, 2),
+        ("oven1", "set_temp", 1250), ("mir", "run_mission", "go to oven1"), ("arm", "transfer", "slot1", "oven1"),
+        ("disp", 2, 1),                                                          # crucible 2 goes on meanwhile
+        ("oven2", "set_temp", 900), ("mir", "run_mission", "go to oven2"), ("arm", "transfer", "slot2", "oven2"),
+        ("arm", "transfer", "oven2", "slot2"),                                   # 2 is done first, MiR already there
+        ("mir", "run_mission", "go to end"), ("arm", "pour", "slot2", "plate2"),
+        ("mir", "run_mission", "go to oven1"), ("arm", "transfer", "oven1", "slot1"),
+        ("mir", "run_mission", "go to end"), ("arm", "pour", "slot1", "plate1")]
+    p = runner.plant.snapshot()
+    assert p["1"]["where"] == p["2"]["where"] == "slot" and p["1"]["mg"] == 0     # poured: empty again
+    assert p["1"]["history"][0]["mg"] == 2400 and p["1"]["history"][0]["temp"] == 1250
+    assert p["1"]["history"][0]["planned"] == 0                                  # 0.3 s rounds to 0
     i = calls.index(("mir", "run_mission", "go to oven1"))
-    assert calls[i - 1] == ("arm", "go", "home")                                      # arm tucked in before driving
+    assert calls[i - 1] == ("arm", "go", "home")                                 # arm tucked in before driving
 
 
-def test_heat_same_oven_runs_one_after_the_other():
-    calls = []
-    steps, _ = main.check_recipe_text("heat slot1 oven1 0.1 1200\nheat slot2 oven1 0.1 1200")
-    queue_runner(calls).run("test", steps)
-    assert moves(calls) == [("run_mission", "go to oven1"), ("pick", "slot1"), ("place", "oven1"),
-                            ("pick", "oven1"), ("place", "slot1"), ("pick", "slot2"), ("place", "oven1"),
-                            ("pick", "oven1"), ("place", "slot2")]
+def test_same_oven_one_after_the_other(rig):
+    runner, calls = rig
+    programs, steps, _ = main.check_recipe_text("crucible 1\nheat oven1 0.1 1200\ncrucible 2\nheat oven1 0.1 1200")
+    runner.run("test", programs, steps)
+    moves = [c[2:] for c in calls if c[1] == "transfer"]
+    assert moves == [("slot1", "oven1"), ("oven1", "slot1"), ("slot2", "oven1"), ("oven1", "slot2")]
 
 
-def test_heat_same_crucible_twice_waits_for_it_to_come_back():
-    calls = []
-    steps, _ = main.check_recipe_text("heat slot1 oven1 0.1 1200\nheat slot1 oven2 0.1 1200")
-    queue_runner(calls).run("test", steps)
-    assert moves(calls) == [("run_mission", "go to oven1"), ("pick", "slot1"), ("place", "oven1"),
-                            ("pick", "oven1"), ("place", "slot1"),
-                            ("run_mission", "go to oven2"), ("pick", "slot1"), ("place", "oven2"),
-                            ("pick", "oven2"), ("place", "slot1")]
+def test_crucible_must_start_in_its_slot(rig):
+    runner, calls = rig
+    runner.plant.update("1", where="oven1")
+    programs, steps, _ = main.check_recipe_text("crucible 1\ndispense 1")
+    with pytest.raises(RuntimeError, match="crucible 1 is not in its slot"):
+        runner.run("test", programs, steps)
+    assert calls == []
 
 
-def test_heat_queue_progress_and_stop():
-    seen, abort = [], threading.Event()
-    calls = []
-    runner = queue_runner(calls)
-    runner.abort = abort
-    steps, _ = main.check_recipe_text("say a\nheat slot1 oven1 30 1200\nheat slot2 oven2 30 1200")
-    threading.Timer(0.3, abort.set).start()
+def test_failed_move_leaves_the_crucible_unknown(rig):
+    runner, calls = rig
+
+    class Broken:
+        def transfer(self, a, b):
+            raise RuntimeError("tag 1 not visible")
+
+        def go(self, name):
+            pass
+    runner.arm = lambda: Broken()
+    with pytest.raises(RuntimeError, match="tag 1 not visible"):
+        runner.load_into("1", "oven1")
+    assert runner.plant.crucibles["1"]["where"] == "?"
+    assert "CHECK BY HAND" in runner.plant.crucibles["1"]["status"]
+    with pytest.raises(RuntimeError, match="not in its slot"):
+        runner.dispense("1", 1)                                                  # nothing happens until it's fixed
+    runner.execute(["mark", "1", "slot"])
+    runner.dispense("1", 1)
+    assert runner.plant.crucibles["1"]["mg"] == 1200
+
+
+def test_plant_survives_a_restart(rig):
+    runner, _ = rig
+    runner.plant.update("2", where="oven2", mg=3600)
+    again = main.Plant()
+    assert again.crucibles["2"]["where"] == "oven2" and again.crucibles["2"]["mg"] == 3600
+
+
+def test_stop_while_waiting_for_an_oven(rig):
+    runner, calls = rig
+    threading.Timer(0.3, runner.abort.set).start()
+    programs, steps, _ = main.check_recipe_text("crucible 1\nheat oven1 30 1200")
     with pytest.raises(main.Aborted):
-        runner.run("test", steps, lambda i, n, line: seen.append(i))
-    assert seen[:4] == [1, 2, 2, 3]                     # step 2 starts the queue; each load shows its own line
-    assert ("mir", "run_mission", "go to oven2") in calls  # both loaded before the wait
+        runner.run("test", programs, steps)
+    assert runner.plant.crucibles["1"]["where"] == "oven1"                       # it really is still in there
 
 
 @pytest.mark.parametrize("line, error", [
-    ("heat slot1 oven1 5m", "usage: heat SLOT OVEN TIME TEMP"),
-    ("heat oven1 oven2 5m 1200", "'oven1' is a station, not a slot"),
-    ("heat slot1 slot2 5m 1200", "'slot2' is a slot, not a station"),
-    ("heat slot1 nomis 5m 1200", "station 'nomis' has no MiR mission"),
-    ("heat slot1 table 5m 1200", "station 'table' has no oven linked"),
-    ("heat slot1 oven1 soon 1200", "bad time"),
-    ("heat slot1 oven1 5m hot", "bad temperature"),
-    ("heat slot1 oven1 5m 1225", "multiple of 50"),
-    ("heat slot1 oven1 5m 9000", "temperature must be 1..1500"),
-    ("heat slot9 oven1 5m 1200", "no taught target 'slot9'"),
+    ("dispense 1", "usage: dispense C PULSES"),
+    ("dispense 3 2", "no crucible '3'"),
+    ("load 1 plate1", "is a pour spot"),
+    ("pour 1 oven1", "not a pour spot"),
+    ("mark 1 nowhere", "no taught target"),
+    ("heat 1 oven1", "unknown command 'heat'"),
 ])
-def test_bad_heat_lines(line, error):
-    assert error in main.check_recipe_text(line)[1][0][1]
+def test_bad_manual_commands(line, error):
+    with pytest.raises(main.RecipeError, match=error):
+        main.check_step(main.parse_line(line))
 
 
-def test_heat_mission_checked_against_the_mir():
-    assert "no MiR mission called 'go to oven1'" in main.check_recipe_text("heat slot1 oven1 5m 1200", ["other"])[1][0][1]
+def test_manual_load_without_mission_does_not_drive(rig):
+    runner, calls = rig
+    save("targets", {"slot1": {"tag": None}, "oven1": {"tag": 1, "oven": "oven1"}})
+    main.check_step(["load", "1", "oven1"])                                      # allowed by hand
+    runner.execute(["load", "1", "oven1"])
+    assert not [c for c in calls if c[0] == "mir"] and runner.plant.crucibles["1"]["where"] == "oven1"

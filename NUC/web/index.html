@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GlassLab MVP3</title>
+<title>GlassLab MVP4 - developer</title>
 <style>
 :root {
   color-scheme: light;
@@ -303,7 +303,7 @@ pre.log {
 @media (prefers-reduced-motion: reduce) {
   .progress div { transition: none; }
 }
-/* ---------- MVP3 additions ---------- */
+/* ---------- additions to the MVP2 styles ---------- */
 .job .prompt-btns { display: flex; gap: 8px; }
 .job[data-state=waiting] .job-text b { color: var(--warn); }
 .job { position: sticky; top: 0; z-index: 5; background: var(--bg); }  /* prompts stay in view while scrolled */
@@ -317,6 +317,19 @@ table.items td { padding: 6px 4px; border-top: 1px solid var(--line); }
 table.items td:last-child { text-align: right; white-space: nowrap; }
 .muted { color: var(--muted); }
 .ok-text { color: var(--ok); } .bad-text { color: var(--bad); }
+.sequence li.head { font-weight: 650; margin-top: 6px; }
+.row[data-cmd=crucible] { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.row[data-cmd=crucible] .idx { font-weight: 700; }
+.process { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; }
+.cards { display: grid; gap: 12px; }
+.card { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; background: var(--panel); }
+.card h3 { margin: 0 0 2px; font-size: 1rem; }
+.card .where { font-size: 1.35rem; font-weight: 650; margin: 6px 0 2px; }
+.card .where.bad { color: var(--bad); } .card .where.hot { color: var(--warn); }
+.card .amount { font-size: 1.1rem; }
+.card ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: .9rem; }
+#map { width: 100%; background: #f4f4f2; border: 1px solid var(--line); border-radius: 6px; display: block; }
+@media (max-width: 860px) { .process { grid-template-columns: 1fr; } }
 label.inline { display: inline-flex; align-items: center; gap: 6px; }
 @media (max-width: 860px) { .live { grid-template-columns: 1fr; } }
 </style>
@@ -324,12 +337,13 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 <body>
 
 <header class="bar">
-  <div class="brand"><b>GlassLab MVP3</b><span id="conn">Connecting…</span></div>
+  <div class="brand"><b>GlassLab MVP4 · developer</b><span id="conn">Connecting…</span></div>
   <div class="readouts" aria-live="polite">
     <div class="readout" id="ro-mir"><span>MiR</span><b>–</b><small></small></div>
     <span id="ro-ovens" style="display:contents"></span>
     <div class="readout" id="ro-ur5"><span>UR5</span><b>–</b></div>
     <div class="readout" id="ro-safety"><span>UR5 safety</span><b>–</b></div>
+    <div class="readout" id="ro-disp"><span>Dispensers</span><b>–</b><small></small></div>
     <div class="readout" id="ro-cam"><span>Camera</span><b>–</b><small></small></div>
   </div>
   <button class="estop" id="stop" title="Stop the MiR, the arm and the oven doors (Esc)">STOP<small>Esc</small></button>
@@ -346,6 +360,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 
 <nav class="tabs" role="tablist">
   <button role="tab" data-tab="run" aria-selected="true">Run</button>
+  <button role="tab" data-tab="process" aria-selected="false">Process</button>
   <button role="tab" data-tab="recipes" aria-selected="false">Recipes</button>
   <button role="tab" data-tab="manual" aria-selected="false">Manual control</button>
   <button role="tab" data-tab="setup" aria-selected="false">Setup</button>
@@ -367,6 +382,20 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
         </div>
         <p class="problems" id="run-problems" hidden></p>
         <ol class="sequence" id="run-steps"></ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- Process (what Morten will see) -->
+  <section class="tab" id="tab-process" role="tabpanel" hidden>
+    <div class="process">
+      <div>
+        <div class="pane-head"><h2>Crucibles</h2></div>
+        <div class="cards" id="crucibles"></div>
+      </div>
+      <div>
+        <div class="pane-head"><h2>MiR on its map</h2><span class="muted" id="map-info"></span></div>
+        <canvas id="map" width="800" height="500" aria-label="Map of the lab with the MiR's position"></canvas>
       </div>
     </div>
   </section>
@@ -435,16 +464,22 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
         <p class="hint">Make sure the arm is out of the oven before closing the door.</p>
       </div>
       <div class="group wide">
-        <h2>Targets</h2>
+        <h2>Crucibles</h2>
+        <table class="items" id="man-crucibles"></table>
+        <p class="hint">Load / Fetch / Pour carry the crucible level (measure the station first with an empty gripper).
+          Mark and Empty only fix the record after moving a crucible by hand.</p>
+      </div>
+      <div class="group wide">
+        <h2>Plain pick / place (debugging - NOT kept level)</h2>
         <table class="items" id="man-targets"></table>
       </div>
       <div class="group wide">
         <h2>Command</h2>
         <form class="btns" id="man-form">
-          <input type="text" id="man-line" placeholder="pick slot1" spellcheck="false" autocomplete="off" aria-label="Command">
+          <input type="text" id="man-line" placeholder="dispense 1 3" spellcheck="false" autocomplete="off" aria-label="Command">
           <button class="man primary" type="submit">Send command</button>
         </form>
-        <p class="hint">Any recipe command works here: mir go to oven1, pick oven1, place slot2, home, door oven2 open, wait 10s, say note.</p>
+        <pre class="hint" id="man-help" style="white-space:pre-wrap"></pre>
       </div>
     </div>
   </section>
@@ -482,6 +517,7 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
           <input type="text" id="t-name" placeholder="name, e.g. oven1" style="width:12em">
           <select id="t-kind" aria-label="Kind">
             <option value="station">Station (found by its tag)</option>
+            <option value="pour">Pour spot (plate at the end station)</option>
             <option value="slot">Slot on the MiR (no tag)</option>
           </select>
           <label class="inline" id="t-tag-box">Tag <input type="number" id="t-tag" min="0" max="49" value="1"></label>
@@ -533,14 +569,13 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 const $ = (s) => document.querySelector(s);
 const NAME_RE = /^[A-Za-z0-9_-]{1,30}$/;
 const TYPES = {
-  mir: "MiR mission", pick: "Pick", place: "Place", heat: "Heat crucible", home: "Arm home", gripper: "Gripper", door: "Oven door",
-  wait: "Wait", pause: "Pause for operator", say: "Log note", status: "Log status", comment: "Comment", raw: "Raw line",
+  crucible: "Crucible", dispense: "Dispense", heat: "Heat in oven", pour: "Pour out", comment: "Comment", raw: "Raw line",
 };
-const PALETTE = ["heat", "mir", "pick", "place", "home", "gripper", "door", "wait", "pause", "say", "comment"];
+const PALETTE = ["crucible", "dispense", "heat", "pour", "comment"];
 
 let recipes = [];
 let logSeq = 0;
-let last = { busy: false, job: null, targets: [], poses: [], ovens: [], hardware: { missions: [] } };
+let last = { busy: false, job: null, targets: [], poses: [], ovens: [], crucibles: [], mg_per_pulse: 1200, hardware: { missions: [] } };
 let runSelected = null, runDetail = null, seqKey = "";
 
 // ---------- helpers ----------
@@ -614,6 +649,7 @@ function showTab(name) {
   const src = live ? "/stream" : "";          // one camera stream, only while it is on screen
   if ($("#cam").getAttribute("src") !== src) $("#cam").setAttribute("src", src);
   if (name === "logs") loadLogList();
+  if (name === "process") renderProcess(last);
   if (name === "run" || name === "recipes") loadRecipes();
   try { localStorage.setItem("tab", name); } catch (e) {}
 }
@@ -661,6 +697,10 @@ function renderHardware(s) {
   if (!u) { setReadout("ro-ur5", "–"); setReadout("ro-safety", "–"); }
   else if (u.error) { setReadout("ro-ur5", "offline", undefined, u.error); setReadout("ro-safety", "offline", undefined, u.error); }
   else { setReadout("ro-ur5", u.mode); setReadout("ro-safety", u.safety); }
+  const d = hw.dispensers;
+  if (!d) setReadout("ro-disp", "–", "");
+  else if (d.error) setReadout("ro-disp", "offline", "", d.error);
+  else setReadout("ro-disp", "ok", `pulses ${d.pulses1} / ${d.pulses2}`);
   setReadout("ro-cam", s.camera ? "ok" : "no camera", s.tags_seen.length ? "tags " + s.tags_seen.join(", ") : "no tags");
   $("#cam-tags").textContent = s.camera ? "Tags in view: " + (s.tags_seen.join(", ") || "none") : "";
 }
@@ -728,6 +768,8 @@ async function poll(once) {
     renderJob(s);
     renderSequence();
     renderSetup(s);
+    renderCrucibleControls(s);
+    if (tab === "process") renderProcess(s);
     if (jobChanged && s.job && ["done", "error", "stopped"].includes(s.job.state)) loadRecipes();
   } catch (e) {
     $("#conn").textContent = "No connection to the NUC (restarting after an update?)";
@@ -788,7 +830,7 @@ function renderSequence() {
   ol.textContent = "";
   steps.forEach((s, i) => {
     const cls = i + 1 < current ? "done" : i + 1 === current ? "current" : "";
-    ol.append(h("li", { class: cls, title: `Line ${s.line} in the file` }, s.text));
+    ol.append(h("li", { class: cls + (s.text.startsWith("crucible ") ? " head" : ""), title: `Line ${s.line} in the file` }, s.text));
   });
   const cur = ol.querySelector(".current");
   if (cur) cur.scrollIntoView({ block: "nearest" });
@@ -803,14 +845,16 @@ $("#btn-run").addEventListener("click", () => {
 // ---------- editor ----------
 const ed = { original: null, rows: [], dirty: false, mode: "steps", errors: [], savedText: "" };
 const targetNames = () => last.targets.map((t) => t.name);
-const slotNames = () => last.targets.filter((t) => t.tag == null).map((t) => t.name);
-const stationNames = () => last.targets.filter((t) => t.tag != null).map((t) => t.name);
+const crucibleNames = () => last.crucibles.map((c) => c.name);
+const ovenStations = () => last.targets.filter((t) => t.tag != null && !t.pour).map((t) => t.name);
+const pourSpots = () => last.targets.filter((t) => t.pour).map((t) => t.name);
 
 function defaults(cmd) {
+  const used = ed.rows.filter((r) => r.cmd === "crucible").map((r) => r.a);
   return {
-    mir: { a: last.hardware.missions[0] || "" }, heat: { a: slotNames()[0] || "", b: stationNames()[0] || "", c: 10, d: "m", e: 1200 }, pick: { a: targetNames()[0] || "" }, place: { a: targetNames()[0] || "" },
-    gripper: { a: "open" }, door: { a: last.ovens[0] || "", b: "open" }, wait: { a: 30, b: "s" },
-    pause: { a: "" }, say: { a: "" }, comment: { a: "" }, raw: { a: "" }, home: {}, status: {},
+    crucible: { a: crucibleNames().find((c) => !used.includes(c)) || crucibleNames()[0] || "1" },
+    dispense: { a: 3 }, heat: { a: ovenStations()[0] || "", c: 10, d: "m", e: 1200 }, pour: { a: pourSpots()[0] || "" },
+    comment: { a: "" }, raw: { a: "" },
   }[cmd] || {};
 }
 function lineToRow(line) {
@@ -818,34 +862,24 @@ function lineToRow(line) {
   if (!t) return { cmd: "comment", a: "", blank: true };
   if (t.startsWith("#")) return { cmd: "comment", a: t.replace(/^#\s?/, "") };
   if (t.includes("#")) return { cmd: "raw", a: t };
-  const w = t.split(/\s+/), c = w[0].toLowerCase(), rest = t.slice(w[0].length).trim();
-  const lw = w.map((x) => x.toLowerCase());
-  if (c === "mir" && rest) return { cmd: "mir", a: rest };
-  if (c === "heat" && w.length === 5) {
-    const m = lw[3].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/), t = lw[4].match(/^(\d+)(°?c)?$/);
-    if (m && t) return { cmd: "heat", a: w[1], b: w[2], c: +m[1], d: m[2] === "min" ? "m" : m[2] || "s", e: +t[1] };
+  const w = t.split(/\s+/), c = w[0].toLowerCase(), lw = w.map((x) => x.toLowerCase());
+  if (c === "crucible" && w.length === 2) return { cmd: "crucible", a: w[1] };
+  if (c === "dispense" && w.length === 2 && /^\d+$/.test(w[1])) return { cmd: "dispense", a: +w[1] };
+  if (c === "pour" && w.length === 2) return { cmd: "pour", a: w[1] };
+  if (c === "heat" && w.length === 4) {
+    const m = lw[2].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/), tc = lw[3].match(/^(\d+)(°?c)?$/);
+    if (m && tc) return { cmd: "heat", a: w[1], c: +m[1], d: m[2] === "min" ? "m" : m[2] || "s", e: +tc[1] };
   }
-  if ((c === "pick" || c === "place") && w.length === 2) return { cmd: c, a: w[1] };
-  if (c === "gripper" && w.length === 2 && ["open", "close"].includes(lw[1])) return { cmd: c, a: lw[1] };
-  if (c === "door" && w.length === 3 && ["open", "close"].includes(lw[2])) return { cmd: c, a: lw[1], b: lw[2] };
-  if (c === "wait" && w.length === 2) {
-    const m = lw[1].match(/^(\d+(?:\.\d+)?)(s|m|min|h)?$/);
-    if (m) return { cmd: "wait", a: +m[1], b: m[2] === "min" ? "m" : m[2] || "s" };
-  }
-  if (c === "pause" || c === "say") return { cmd: c, a: rest };
-  if ((c === "home" || c === "status") && w.length === 1) return { cmd: c };
   return { cmd: "raw", a: t };
 }
 function rowToLine(r) {
   switch (r.cmd) {
-    case "mir": case "pick": case "place": case "gripper": return `${r.cmd} ${r.a}`;
-    case "door": return `door ${r.a} ${r.b}`;
-    case "heat": return `heat ${r.a} ${r.b} ${r.c}${r.d} ${r.e}`;
-    case "wait": return `wait ${r.a}${r.b}`;
-    case "pause": case "say": return `${r.cmd} ${r.a || ""}`.trim();
+    case "crucible": return `crucible ${r.a}`;
+    case "dispense": return `  dispense ${r.a}`;
+    case "heat": return `  heat ${r.a} ${r.c}${r.d} ${r.e}`;
+    case "pour": return `  pour ${r.a}`;
     case "comment": return r.a ? `# ${r.a}` : "";
-    case "raw": return r.a || "";
-    default: return r.cmd;
+    default: return r.a || "";
   }
 }
 function currentText() {
@@ -867,24 +901,18 @@ function choices(names, current) {
 function argWidgets(r) {
   const set = (k, num) => (e) => { r[k] = num ? Number(e.target.value) : e.target.value; changed(); };
   switch (r.cmd) {
-    case "mir": return [selectEl(choices(last.hardware.missions, r.a), r.a, set("a"))];
-    case "pick": case "place": return [selectEl(choices(targetNames(), r.a), r.a, set("a"))];
-    case "gripper": return [selectEl({ open: "Open", close: "Close" }, r.a, set("a"))];
-    case "heat": return [selectEl(choices(slotNames(), r.a), r.a, set("a")), h("span", { class: "unit" }, "into"),
-      selectEl(choices(stationNames(), r.b), r.b, set("b")), h("span", { class: "unit" }, "for"),
+    case "crucible": return [selectEl(choices(crucibleNames(), r.a), r.a, set("a")),
+      h("span", { class: "unit" }, "the steps below belong to this crucible")];
+    case "dispense": return [h("input", { type: "number", min: 1, max: 50, step: 1, value: r.a, oninput: set("a", true), "aria-label": "Pulses" }),
+      h("span", { class: "unit" }, `pulses (~${((r.a || 0) * last.mg_per_pulse / 1000).toFixed(1)} g)`)];
+    case "heat": return [selectEl(choices(ovenStations(), r.a), r.a, set("a")), h("span", { class: "unit" }, "for"),
       h("input", { type: "number", min: 0, step: "any", value: r.c, oninput: set("c", true), "aria-label": "Duration" }),
       selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.d, set("d")), h("span", { class: "unit" }, "at"),
       h("input", { type: "number", min: 50, step: 50, value: r.e, oninput: set("e", true), "aria-label": "Temperature" }),
       h("span", { class: "unit" }, "°C")];
-    case "door": return [selectEl(choices(last.ovens, r.a), r.a, set("a")), selectEl({ open: "Open", close: "Close" }, r.b, set("b"))];
-    case "wait": return [h("input", { type: "number", min: 0, step: "any", value: r.a, oninput: set("a", true), "aria-label": "Duration" }),
-      selectEl({ s: "seconds", m: "minutes", h: "hours" }, r.b, set("b"))];
-    case "pause": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Message shown to the operator" })];
-    case "say": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Note written to the log" })];
+    case "pour": return [selectEl(choices(pourSpots(), r.a), r.a, set("a")), h("span", { class: "unit" }, "then back to its slot")];
     case "comment": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Comment, not run (empty = blank line)" })];
-    case "raw": return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Any recipe line" })];
-    case "home": return [h("span", { class: "unit" }, "Arm to the home pose")];
-    default: return [h("span", { class: "unit" }, "Writes MiR and oven status to the log")];
+    default: return [h("input", { type: "text", value: r.a, oninput: set("a"), placeholder: "Any recipe line" })];
   }
 }
 function renderRows() {
@@ -1058,18 +1086,21 @@ document.querySelectorAll("button.man[data-pose]").forEach((b) => b.addEventList
 $("#pose-save").addEventListener("click", () => post("setup", { action: "save_pose", name: $("#pose-name").value.trim() }));
 $("#btn-update").addEventListener("click", () => confirm("Pull the latest code from git and restart?") && post("update"));
 function teachForm() {
-  const slot = $("#t-kind").value === "slot";
-  $("#t-tag-box").hidden = $("#t-door-box").hidden = slot;
-  $("#t-hint").textContent = slot
+  const kind = $("#t-kind").value, slot = kind === "slot";
+  $("#t-tag-box").hidden = slot;
+  $("#t-door-box").hidden = kind !== "station";
+  $("#t-hint").textContent = kind === "pour"
+    ? "Pour spot: one tag can have several (plate1, plate2). Park so the tag is in view from the search pose. Teach asks for: close view, waypoints (gripper straight down, Done when finished), approach above the plate (level), then the tilted POUR pose. Set its MiR mission below."
+    : slot
     ? "Slot: a crucible holder on the MiR. Fixed to the arm, so no tag or camera. Teach asks for: waypoints (Done when finished), approach straight above the slot, grasp."
     : "Station: park the MiR so the tag is in view from the search pose. Teach asks for: close view, (door control: clear pose, then the door opens), waypoints (Done when finished), approach straight above the spot, grasp. Without door control the oven is treated as always open. Set its MiR mission in the list below (needed for heat steps; can be changed any time).";
 }
 $("#t-kind").addEventListener("change", teachForm);
 teachForm();
 $("#t-teach").addEventListener("click", () => {
-  const slot = $("#t-kind").value === "slot";
+  const kind = $("#t-kind").value, slot = kind === "slot";
   post("setup", { action: "teach", name: $("#t-name").value.trim(), tag: slot ? null : Number($("#t-tag").value),
-                  oven: slot ? null : $("#t-oven").value || null });
+                  oven: kind === "station" ? $("#t-oven").value || null : null, pour: kind === "pour" });
 });
 function del(kind, name) {
   if (confirm(`Delete ${kind.slice(0, -1)} "${name}"?`)) post("delete", { kind, name });
@@ -1097,7 +1128,8 @@ function renderSetup(s) {
   for (const p of s.poses) poses.append(h("tr", {}, h("td", {}, h("b", {}, p)),
     h("td", {}, h("button", { class: "man", disabled: s.busy, title: `Joint move to ${p}`, onclick: () => post("setup", { action: "go", name: p }) }, "Go"), " ",
                 h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("poses", p) }, "✕"))));
-  const desc = (t) => t.tag == null ? "slot on the MiR" : `station, tag ${t.tag}${t.oven ? ", door: " + t.oven : ""}`;
+  const desc = (t) => t.tag == null ? "slot on the MiR" : t.pour ? `pour spot, tag ${t.tag}`
+    : `station, tag ${t.tag}${t.oven ? ", door: " + t.oven : ""}`;
   const mo = $("#man-ovens");
   mo.textContent = "";
   if (!s.ovens.length) mo.append(h("tr", {}, h("td", { class: "muted" }, "No ovens in config.OVENS.")));
@@ -1117,11 +1149,97 @@ function renderSetup(s) {
     tt.append(h("tr", {}, h("td", {}, h("b", {}, t.name), " ", h("span", { class: "muted" }, desc(t))),
       h("td", {}, mission, " ",
                   h("button", { class: "man", disabled: s.busy, title: "Delete", onclick: () => del("targets", t.name) }, "✕"))));
-    mt.append(h("tr", {}, h("td", {}, h("b", {}, t.name), " ", h("span", { class: "muted" }, desc(t))),
+    if (!t.pour) mt.append(h("tr", {}, h("td", {}, h("b", {}, t.name), " ", h("span", { class: "muted" }, desc(t))),
       h("td", {}, h("button", { class: "man", disabled: s.busy, onclick: () => sendLine("pick " + t.name) }, "Pick"), " ",
                   h("button", { class: "man", disabled: s.busy, onclick: () => sendLine("place " + t.name) }, "Place"))));
   }
 }
+
+// ---------- process: crucibles and the MiR on its map ----------
+const grams = (mg) => `${(mg / 1000).toFixed(1)} g`;
+function whereText(c) {
+  if (c.where === "slot") return ["In its slot", ""];
+  if (c.where === "?") return ["CHECK BY HAND", "bad"];
+  if (c.where === "moving") return ["Being moved", "hot"];
+  return [`In ${c.where}`, c.until ? "hot" : ""];
+}
+function renderProcess(s) {
+  if (!s.crucibles) return;
+  const box = $("#crucibles");
+  box.textContent = "";
+  for (const c of s.crucibles) {
+    const [where, tone] = whereText(c);
+    const left = c.until ? Math.max(0, c.until - s.now) : null;
+    box.append(h("div", { class: "card" },
+      h("h3", {}, `Crucible ${c.name}`, " ", h("span", { class: "muted" }, `dispenser ${c.channel}, ${c.slot}`)),
+      h("div", { class: "where " + tone }, where),
+      h("div", { class: "amount" }, `${grams(c.mg)} powder`, c.temp ? ` · ${c.temp} °C` : "",
+        left != null ? ` · out in ${fmtTime(left)}` : ""),
+      h("div", { class: "muted" }, c.status + (c.line ? ` (recipe line ${c.line})` : "")),
+      (c.history || []).length ? h("ul", {}, c.history.map((e) =>
+        h("li", {}, `${e.station}${e.temp ? " at " + e.temp + " °C" : ""}: ${fmtTime(e.seconds)}` +
+          (e.planned ? ` (planned ${fmtTime(e.planned)})` : "") + `, ${grams(e.mg)} in it`))) : null));
+  }
+  drawMap(s.hardware.mir);
+}
+let mapImg = null, mapInfo = null, mapGuid = null, mapLoading = false;
+async function drawMap(m) {
+  const info = $("#map-info"), cv = $("#map"), g = cv.getContext("2d");
+  if (!m || m.error || m.x == null) {
+    info.textContent = m && m.error ? "MiR not reachable" : "position not known";
+    return;
+  }
+  info.textContent = `x ${m.x.toFixed(2)} m, y ${m.y.toFixed(2)} m, heading ${Math.round(m.orientation)}°`;
+  if (m.map_id !== mapGuid && !mapLoading) {          // a new map: fetch it once
+    mapLoading = true;
+    try {
+      mapInfo = await api("GET", "map");
+      mapImg = new Image();
+      await new Promise((ok, bad) => { mapImg.onload = ok; mapImg.onerror = bad; mapImg.src = "data:image/png;base64," + mapInfo.png; });
+      mapGuid = m.map_id;
+      cv.width = mapImg.width;
+      cv.height = mapImg.height;
+    } catch (e) { mapImg = null; info.textContent += " · map not available: " + e.message; }
+    mapLoading = false;
+  }
+  if (!mapImg) return;
+  g.drawImage(mapImg, 0, 0);
+  // MiR map pixels: x right, y up from the lower-left corner (origin) in metres
+  const r = mapInfo.resolution, px = (m.x - mapInfo.origin_x) / r, py = cv.height - (m.y - mapInfo.origin_y) / r;
+  const a = (m.orientation * Math.PI) / 180, size = Math.max(6, 0.45 / r);
+  g.fillStyle = "rgba(37, 99, 235, .85)";
+  g.beginPath(); g.arc(px, py, size, 0, 2 * Math.PI); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = Math.max(2, size / 4);
+  g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a) * size, py - Math.sin(a) * size); g.stroke();
+  info.textContent += mapInfo.name ? ` · map ${mapInfo.name}` : "";
+}
+
+// ---------- manual: crucibles ----------
+const manVals = {};
+let crucKey = "";
+function renderCrucibleControls(s) {
+  const key = JSON.stringify([s.crucibles, s.targets, s.busy]);
+  if (key === crucKey) return;
+  crucKey = key;
+  document.querySelectorAll("#man-crucibles [data-v]").forEach((el) => (manVals[el.dataset.v] = el.value));
+  const t = $("#man-crucibles");
+  t.textContent = "";
+  const keep = (id, el) => { el.dataset.v = id; if (manVals[id] !== undefined) el.value = manVals[id]; return el; };
+  const btn = (label, line) => h("button", { class: "man", disabled: s.busy, onclick: () => sendLine(line()) }, label);
+  for (const c of s.crucibles) {
+    const n = keep("n" + c.name, h("input", { type: "number", min: 1, max: 50, value: 3, style: "width:4.5em", "aria-label": "Pulses" }));
+    const st = keep("st" + c.name, selectEl(choices(ovenStations(), ""), ovenStations()[0] || "", () => {}));
+    const sp = keep("sp" + c.name, selectEl(choices(pourSpots(), ""), pourSpots()[0] || "", () => {}));
+    const mk = keep("mk" + c.name, selectEl(choices(["slot", ...ovenStations()], ""), "slot", () => {}));
+    t.append(h("tr", {}, h("td", {}, h("b", {}, `Crucible ${c.name}`), " ",
+        h("span", { class: "muted" }, `${whereText(c)[0].toLowerCase()}, ${grams(c.mg)}`)),
+      h("td", {}, n, " ", btn("Dispense", () => `dispense ${c.name} ${n.value}`), "  ",
+        st, " ", btn("Load", () => `load ${c.name} ${st.value}`), " ", btn("Fetch", () => `fetch ${c.name}`), "  ",
+        sp, " ", btn("Pour", () => `pour ${c.name} ${sp.value}`), "  ",
+        mk, " ", btn("Mark", () => `mark ${c.name} ${mk.value}`), " ", btn("Empty", () => `empty ${c.name}`))));
+  }
+}
+api("GET", "help").then((r) => ($("#man-help").textContent = r.manual)).catch(() => {});
 
 // ---------- log files ----------
 let logSelected = null;
