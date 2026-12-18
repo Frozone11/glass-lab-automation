@@ -8,9 +8,8 @@ Kinds of target:
   slot     a crucible holder on the MiR deck (under a dispenser): fixed to the arm, stored in the arm's base frame,
            no tag or camera.
 
-A crucible is never tilted while held: transfer() and pour() measure the station first with an empty gripper (tilting
-is fine then), check and level the whole carry route, and only then close the gripper. While holding, the arm makes
-straight moves only, between poses whose tool axis points straight down - so it stays level all the way."""
+Moving a crucible (transfer, pour): the station's tag is measured first with an empty gripper, then the crucible is
+picked and carried with straight moves through the taught poses - so it tilts no more than the teaching does."""
 import json
 import time
 
@@ -55,29 +54,6 @@ def parking(T_taught, T_now):
             f"{abs(up) * 100:.0f} cm {'higher' if up > 0 else 'lower'}, turned {abs(yaw):.0f} deg "
             f"{'left' if yaw > 0 else 'right'} (seen from the arm, vs. when taught)")
     return text
-
-
-def tilt(T):
-    """Angle in degrees between the tool axis and straight down."""
-    return float(np.degrees(np.arccos(np.clip(-T[2, 2], -1, 1))))
-
-
-def level(T, what):
-    """T with the tool axis exactly straight down, same position and same turn about the vertical. Refuses poses
-    tilted more than config.LEVEL_TOL (taught badly: re-teach that pose level)."""
-    if tilt(T) > config.LEVEL_TOL:
-        raise RuntimeError(f"{what} is tilted {tilt(T):.0f} deg - more than {config.LEVEL_TOL} deg, so the crucible "
-                           f"can't be carried there level. Re-teach it with the gripper pointing straight down")
-    x = T[:3, 0].copy()
-    x[2] = 0
-    if np.linalg.norm(x) < 1e-6:          # tool x straight up/down can't happen within LEVEL_TOL; safety net
-        x = np.array([1.0, 0, 0])
-    x /= np.linalg.norm(x)
-    z = np.array([0, 0, -1.0])
-    L = np.eye(4)
-    L[:3, :3] = np.column_stack([x, np.cross(z, x), z])
-    L[:3, 3] = T[:3, 3]
-    return L
 
 
 class UR5:
@@ -244,7 +220,7 @@ class UR5:
     def teach(self, name, tag_id=None, oven=None, pour=False):
         """Station (tag_id given): from the search pose, a close view of the tag, (door: a CLEAR pose out of
         the door's way, then the door opens), waypoints on the way in, the approach straight above the spot and the
-        grasp pose (pour spot: a level approach above the plate and the tilted POUR pose) - all relative to the tag.
+        grasp pose (pour spot: an approach above the plate and the tilted POUR pose) - all relative to the tag.
         Slot (tag_id None): waypoints, approach and grasp in the arm's base frame - no search, tag or camera.
         oven: name in config.OVENS whose door is opened/closed around this station, or None (door always open)."""
         if (oven or pour) and tag_id is None:
@@ -266,30 +242,23 @@ class UR5:
                            "see anything here). The door opens after this.")
             tag_clear, q_clear = rel(), joints()
             door.open(self.log)
-        while self.freedrive(f"WAYPOINT {len(path) + 1} on the way in, gripper pointing straight down (the crucible "
-                             f"is carried through it). Continue = save this point, Done = no more waypoints "
-                             f"(doesn't save).") != "done":
-            if tilt(self.tcp()) > config.LEVEL_TOL:
-                self.log(f"   not saved: gripper tilted {tilt(self.tcp()):.0f} deg - point it straight down")
-                continue
+        while self.freedrive(f"WAYPOINT {len(path) + 1} on the way in (the crucible is carried through it - keep the "
+                             f"gripper as level as it should be). Continue = save this point, Done = no more "
+                             f"waypoints (doesn't save).") != "done":
             path.append(rel())
             path_q.append(joints())
             self.log(f"   waypoint {len(path)} saved")
         if pour:
-            self.freedrive("APPROACH above the plate: gripper pointing straight down, as if holding the crucible.")
+            self.freedrive("APPROACH above the plate, as if holding the crucible.")
             T_app, q_app = self.tcp(), joints()
-            level(T_app, "the approach")
             self.freedrive("POUR pose: tilt the crucible over the plate, as far as needed to pour.")
             entry = {"pour": True, "tag_approach": rel(T_app), "q_approach": q_app, "tag_pour": rel(),
                      "q_pour": joints()}
-            self.log(f"   pour tilt {tilt(self.tcp()):.0f} deg")
         else:
-            self.freedrive("Pick/place APPROACH: straight above the crucible spot, gripper pointing straight down.")
+            self.freedrive("Pick/place APPROACH: straight above the crucible spot, gripper in its final orientation.")
             T_app = self.tcp()
-            level(T_app, "the approach")
             self.freedrive("GRASP pose: lower straight down onto the crucible spot.")
             T_grasp, q_grasp = self.tcp(), joints()
-            level(T_grasp, "the grasp pose")
             height = T_app[2, 3] - T_grasp[2, 3]
             sideways = np.linalg.norm(T_app[:2, 3] - T_grasp[:2, 3]) * 1000
             if height < 0.005:
@@ -339,12 +308,9 @@ class UR5:
         pre[2, 3] += t.get("approach_height", config.APPROACH)  # straight above in the base frame: vertical gripper
         return clear, path, pre, grasp
 
-    def reach(self, t, T_bt, action, flat=False):
-        """Empty gripper: waypoints -> approach -> straight down -> action -> straight up (taught configuration).
-        flat: approach and grasp exactly level, so the gripper is level when it closes on the crucible."""
+    def reach(self, t, T_bt, action):
+        """Empty gripper: waypoints -> approach -> straight down -> action -> straight up (taught configuration)."""
         _, path, pre, grasp = self.route(t, T_bt)
-        if flat:
-            pre, grasp = level(pre, "the approach"), level(grasp, "the grasp pose")
         for i, (P, q) in enumerate(zip(path, t.get("path_q") or [None] * len(path))):
             self.goto(P, q, config.SPEED * 3, f"waypoint {i + 1}")
         self.goto(pre, t.get("q_grasp"), config.SPEED * 2, "approach")
@@ -354,7 +320,7 @@ class UR5:
         return path
 
     def _run(self, name, action):
-        """Plain pick/place (debugging): NOT kept level. (station: search, close view) -> (door: clear pose, open
+        """Plain pick/place (debugging): goes home in between, so not for carrying a crucible. (station: search, close view) -> (door: clear pose, open
         door) -> waypoints -> approach -> straight down -> action -> straight up -> waypoints backwards -> (door: clear
         pose, close door). The caller then goes home."""
         t = load("targets")[name]
@@ -382,9 +348,9 @@ class UR5:
     def place(self, name):
         self._run(name, lambda: self.gripper(close=False))
 
-    # ---- carrying a crucible level ----
+    # ---- moving a crucible ----
     def carry(self, poses):
-        """Straight moves only through already-levelled (pose, name) pairs: the crucible stays level."""
+        """Straight moves only through the taught (pose, name) pairs while holding the crucible."""
         for T, what in poses:
             self.move("moveL", to_pose(T), config.SPEED * 2, config.ACC, f"{what} (carrying)")
 
@@ -411,7 +377,7 @@ class UR5:
         return targets, T, oven, clear
 
     def _carry_route(self, t_from, T_from, t_to, T_to, names):
-        """Level poses from just above the pick spot to the place/pour approach (or down onto the place spot)."""
+        """Poses from just above the pick spot to the place/pour approach (or down onto the place spot)."""
         _, p_from, pre_from, _ = self.route(t_from, T_from)
         _, p_to, pre_to, grasp_to = self.route(t_to, T_to)
         a, b = names
@@ -419,10 +385,11 @@ class UR5:
         poses += [(P, f"{b} waypoint {i + 1}") for i, P in enumerate(p_to)] + [(pre_to, f"{b} approach")]
         if grasp_to is not None:
             poses.append((grasp_to, f"{b} place pose"))
-        return [(level(T, what), what) for T, what in poses]  # all checked before the gripper closes
+        return poses
 
     def transfer(self, src, dst):
-        """Crucible from src to dst (a slot on the MiR and a station, either way) without tilting it."""
+        """Crucible from src to dst (a slot on the MiR and a station, either way): measure the station first with an
+        empty gripper, then pick, carry and place."""
         targets, T, oven, clear = self._prepare([src, dst])
         route = self._carry_route(targets[src], T[src], targets[dst], T[dst], (src, dst))
         if oven:                                       # open the door with the arm out of its way
@@ -433,7 +400,7 @@ class UR5:
         if self.tag(targets[src]) is None and "home" in load("poses"):
             self.go("home")                            # from the station's close view to the slot side, empty
         self.gripper(close=False)
-        self.reach(targets[src], T[src], lambda: self.gripper(close=True), flat=True)   # picked, at src approach
+        self.reach(targets[src], T[src], lambda: self.gripper(close=True))   # picked, now at src approach
         self.carry(route[1:])                          # route[0] is src approach: already there
         self.gripper(close=False)
         _, p_to, pre_to, _ = self.route(targets[dst], T[dst])
@@ -446,25 +413,25 @@ class UR5:
             oven.close(self.log)                       # fetching: closed with the crucible already in its slot
 
     def pour(self, slot, spot):
-        """Crucible from its slot to a pour spot, pour (tilted on purpose), back level, and into its slot again."""
+        """Crucible from its slot to a pour spot, pour, and back into its slot."""
         targets, T, _, _ = self._prepare([slot, spot])
         t_slot, t_spot = targets[slot], targets[spot]
         if not t_spot.get("pour"):
             raise RuntimeError(f"'{spot}' is not a pour spot")
         there = self._carry_route(t_slot, T[slot], t_spot, T[spot], (slot, spot))
-        back = [(level(P, f"{spot} waypoint"), f"{spot} waypoint") for P in reversed(self.route(t_spot, T[spot])[1])]
+        back = [(P, f"{spot} waypoint") for P in reversed(self.route(t_spot, T[spot])[1])]
         _, p_slot, pre_slot, g_slot = self.route(t_slot, T[slot])
-        back += [(level(P, f"{slot} waypoint {i + 1}"), f"{slot} waypoint {i + 1}") for i, P in enumerate(p_slot)]
-        back += [(level(pre_slot, f"{slot} approach"), f"{slot} approach"), (level(g_slot, f"{slot} place pose"), f"{slot} place pose")]
+        back += [(P, f"{slot} waypoint {i + 1}") for i, P in enumerate(p_slot)]
+        back += [(pre_slot, f"{slot} approach"), (g_slot, f"{slot} place pose")]
         pour_pose = T[spot] @ np.array(t_spot["tag_pour"])
         if "home" in load("poses"):
             self.go("home")
         self.gripper(close=False)
-        self.reach(t_slot, T[slot], lambda: self.gripper(close=True), flat=True)
+        self.reach(t_slot, T[slot], lambda: self.gripper(close=True))
         self.carry(there[1:])
-        self.move("moveL", to_pose(pour_pose), config.SPEED, config.ACC, "pour")   # the only tilt
+        self.move("moveL", to_pose(pour_pose), config.SPEED, config.ACC, "pour")
         time.sleep(config.POUR_TIME)
-        self.carry([there[-1]] + back)                 # level again over the plate, then home to the slot
+        self.carry([there[-1]] + back)                 # back over the plate, then to the slot
         self.gripper(close=False)
         self.move("moveL", to_pose(pre_slot), config.SPEED, config.ACC, "back up")
         for i, P in reversed(list(enumerate(p_slot))):

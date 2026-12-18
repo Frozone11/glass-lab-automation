@@ -170,6 +170,8 @@ def test_stop_while_waiting_for_an_oven(rig):
     ("pour 1 oven1", "not a pour spot"),
     ("mark 1 nowhere", "no taught target"),
     ("heat 1 oven1", "unknown command 'heat'"),
+    ("pulse 3 2", "usage: pulse CHANNEL PULSES"),
+    ("pulse 1 99", "pulses must be 1..50"),
 ])
 def test_bad_manual_commands(line, error):
     with pytest.raises(main.RecipeError, match=error):
@@ -182,3 +184,11 @@ def test_manual_load_without_mission_does_not_drive(rig):
     main.check_step(["load", "1", "oven1"])                                      # allowed by hand
     runner.execute(["load", "1", "oven1"])
     assert not [c for c in calls if c[0] == "mir"] and runner.plant.crucibles["1"]["where"] == "oven1"
+
+
+def test_debug_pulse_is_not_counted_on_a_crucible(rig):
+    runner, calls = rig
+    main.check_step(["pulse", "2", "4"])
+    runner.execute(["pulse", "2", "4"])
+    assert calls == [("disp", 2, 4)]
+    assert runner.plant.crucibles["2"]["mg"] == 0

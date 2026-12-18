@@ -37,9 +37,10 @@ pour SPOT            pour it out at a taught pour spot (e.g. plate1 at the end s
 
 MANUAL_HELP = """\
 mir MISSION | home | gripper open|close | door OVEN open|close | wait TIME | pause [msg] | say msg | status
-dispense C N | load C STATION | fetch C | pour C SPOT      move crucible C level (C = 1, 2, ...)
+dispense C N | load C STATION | fetch C | pour C SPOT      crucible C (C = 1, 2, ...): measure first, then move it
+pulse CHANNEL N                                            debug: N pulses on dispenser 1 or 2 - not counted on a crucible
 mark C WHERE | empty C                                     fix the record after moving a crucible by hand
-pick TARGET | place TARGET                                 plain pick/place for debugging - NOT kept level"""
+pick TARGET | place TARGET                                 plain pick/place for debugging (goes home between)"""
 
 
 class RecipeError(Exception):
@@ -208,6 +209,12 @@ def check_recipe_text(text, missions=()):
 def check_step(tokens, missions=()):
     """A manual command (dev page). Raises RecipeError."""
     cmd, args = tokens[0], tokens[1:]
+    if cmd == "pulse":
+        channels = sorted({str(c["channel"]) for c in config.CRUCIBLES.values()})
+        if len(args) != 2 or args[0] not in channels:
+            raise RecipeError(f"usage: pulse CHANNEL PULSES  (channel {' or '.join(channels)})")
+        check_pulses(args[1])
+        return
     usage = {"dispense": "dispense C PULSES", "load": "load C STATION", "fetch": "fetch C", "pour": "pour C SPOT",
              "mark": "mark C slot|STATION", "empty": "empty C"}
     if cmd in usage:
@@ -382,6 +389,8 @@ class Runner:
             self.drive(" ".join(args))
         elif cmd == "dispense":
             self.dispense(args[0], int(args[1]))
+        elif cmd == "pulse":
+            dispenser.pulse(int(args[0]), int(args[1]), self.log, self.abort.is_set)
         elif cmd == "load":
             self.load_into(args[0], args[1])
         elif cmd == "fetch":

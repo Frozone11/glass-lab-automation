@@ -12,7 +12,7 @@ web.py           web server + API, live camera, MiR map, Update button (python w
 main.py          crucible recipes: checking, the planner, the saved crucible state (plant)
 web/index.html   developer page: Run, Process, Recipes, Manual control, Setup, Logs
 config.py        all settings (IPs, camera, tag size, gripper, speeds, ovens, dispensers, crucibles)
-ur5/arm.py       UR5: poses, gripper, hand-eye, teaching, and carrying crucibles level
+ur5/arm.py       UR5: poses, gripper, hand-eye, teaching, and moving crucibles (measure first, then carry)
 ur5/vision.py    camera, ArUco/chessboard detection, transform math, hand-eye solver
 mir.py           MiR100 REST API: status + position, missions, map, pause/continue
 oven.py          oven doors and temperature (ESP32, same firmware/API as MVP2)
@@ -39,23 +39,22 @@ Edit `config.py`: `ROBOT_IP`, `CAM`, `TAG_SIZE` and `SQUARE`, gripper outputs, `
    - **Slots** `slot1`, `slot2`: the crucible holders under the dispensers. Fixed to the arm, no tag.
    - **Ovens** (station + Door control = the oven in `config.OVENS`): close view, clear pose, waypoints, approach,
      grasp - stored relative to the oven's tag.
-   - **Pour spots** `plate1`, `plate2`: both on the end station's one tag. Close view, waypoints, a level approach
-     above the plate, then the tilted POUR pose.
+   - **Pour spots** `plate1`, `plate2`: both on the end station's one tag. Close view, waypoints, an approach above
+     the plate, then the tilted POUR pose.
 4. Give every station and pour spot its **MiR mission** in the target list.
 
-Waypoints, approaches and grasp poses must be taught with the gripper pointing straight down (within `LEVEL_TOL`,
-5 deg); they are straightened exactly when used. A tilted waypoint is not saved.
+Teach waypoints, approaches and grasp poses with the gripper as level as the crucible should be carried.
 
-## Never tilting the crucible
+## Moving a crucible
 Load, fetch and pour all work like this:
-1. With an **empty gripper**, the arm goes to the search pose and the station's close view and measures the tag (tilting
-   is fine here). Oven: clear pose, door opens.
-2. The whole carry route is levelled and checked **before** the gripper closes. A tilted pose, or slot and station
-   taught in different arm configurations, stops it here - the crucible is still safely in its place.
-3. The gripper goes down level, closes, and from then on the arm makes **straight moves only** between level poses -
-   so the crucible stays level all the way. The only tilt is the POUR pose itself.
+1. With an **empty gripper**, the arm goes to the search pose and the station's close view and measures the tag.
+   Oven: clear pose, door opens.
+2. Then it picks the crucible and carries it with **straight moves** through the taught poses (waypoints, approach),
+   so the crucible tilts no more than the teaching does. Teach the waypoints and approaches with the crucible as
+   level as it should be. Slot and station must be taught in the same arm configuration (checked before picking).
 
-Plain `pick` / `place` (Manual, debugging) do not keep the crucible level.
+Plain `pick` / `place` (Manual, debugging) go home in between, so they are not for carrying a crucible.
+`pulse CHANNEL N` (Manual, Dispensers box) pulses a dispenser for testing, not counted on any crucible.
 
 ## Recipes
 One program per crucible:

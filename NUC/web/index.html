@@ -466,11 +466,20 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
       <div class="group wide">
         <h2>Crucibles</h2>
         <table class="items" id="man-crucibles"></table>
-        <p class="hint">Load / Fetch / Pour carry the crucible level (measure the station first with an empty gripper).
-          Mark and Empty only fix the record after moving a crucible by hand.</p>
+        <p class="hint">Load / Fetch / Pour measure the station's tag first (empty gripper), then pick and carry the
+          crucible through the taught poses. Mark and Empty only fix the record after moving a crucible by hand.</p>
+      </div>
+      <div class="group">
+        <h2>Dispensers (debug)</h2>
+        <div class="btns">
+          <select id="pulse-ch" aria-label="Dispenser"><option value="1">Dispenser 1</option><option value="2">Dispenser 2</option></select>
+          <input type="number" id="pulse-n" min="1" max="50" value="1" style="width:4.5em" aria-label="Pulses">
+          <button class="man" id="pulse-go">Pulse</button>
+        </div>
+        <p class="hint">Pulses straight away, whether a crucible is under it or not. Not counted on any crucible.</p>
       </div>
       <div class="group wide">
-        <h2>Plain pick / place (debugging - NOT kept level)</h2>
+        <h2>Plain pick / place (debugging)</h2>
         <table class="items" id="man-targets"></table>
       </div>
       <div class="group wide">
@@ -1073,6 +1082,7 @@ document.querySelectorAll("button.man[data-line]").forEach((b) => b.addEventList
 $("#man-go").addEventListener("click", () => $("#man-mission").value && sendLine("mir " + $("#man-mission").value));
 $("#man-mir-pause").addEventListener("click", () => post("mir", { pause: true }));
 $("#man-mir-resume").addEventListener("click", () => post("mir", { pause: false }));
+$("#pulse-go").addEventListener("click", () => sendLine(`pulse ${$("#pulse-ch").value} ${$("#pulse-n").value}`));
 $("#man-search").addEventListener("click", () => post("setup", { action: "search" }));
 $("#man-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1090,7 +1100,7 @@ function teachForm() {
   $("#t-tag-box").hidden = slot;
   $("#t-door-box").hidden = kind !== "station";
   $("#t-hint").textContent = kind === "pour"
-    ? "Pour spot: one tag can have several (plate1, plate2). Park so the tag is in view from the search pose. Teach asks for: close view, waypoints (gripper straight down, Done when finished), approach above the plate (level), then the tilted POUR pose. Set its MiR mission below."
+    ? "Pour spot: one tag can have several (plate1, plate2). Park so the tag is in view from the search pose. Teach asks for: close view, waypoints (Done when finished), approach above the plate, then the tilted POUR pose. Set its MiR mission below."
     : slot
     ? "Slot: a crucible holder on the MiR. Fixed to the arm, so no tag or camera. Teach asks for: waypoints (Done when finished), approach straight above the slot, grasp."
     : "Station: park the MiR so the tag is in view from the search pose. Teach asks for: close view, (door control: clear pose, then the door opens), waypoints (Done when finished), approach straight above the spot, grasp. Without door control the oven is treated as always open. Set its MiR mission in the list below (needed for heat steps; can be changed any time).";

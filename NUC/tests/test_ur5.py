@@ -423,22 +423,10 @@ def test_refinement_beats_pose_averaging():
     assert np.mean(errs_refined) < np.mean(errs_plain)
 
 
-# ---------------- MVP4: carrying a crucible level ----------------
-from ur5.arm import level, tilt  # noqa: E402
-
+# ---------------- MVP4: moving a crucible ----------------
 SLOT_UP = to_T([0.25, -0.3, 0.3, np.pi, 0, 0])
 SLOT_APP = to_T([0.25, -0.3, 0.15, np.pi, 0, 0])
 SLOT = to_T([0.25, -0.3, 0.05, np.pi, 0, 0])
-
-
-def test_level_straightens_small_tilts_and_refuses_big_ones():
-    T = to_T([0.4, 0.1, 0.3, np.pi, 0, 0]) @ rot("x", 3) @ rot("z", 40)
-    L = level(T, "x")
-    assert tilt(T) == pytest.approx(3) and tilt(L) < 1e-9
-    assert np.allclose(L[:3, 3], T[:3, 3])                                         # same place
-    assert np.degrees(np.arctan2(L[1, 0], L[0, 0])) == pytest.approx(np.degrees(np.arctan2(T[1, 0], T[0, 0])), abs=1)
-    with pytest.raises(RuntimeError, match="tilted 8 deg"):
-        level(T @ rot("x", 5), "waypoint 2")
 
 
 def rot(axis, deg):
@@ -449,7 +437,7 @@ def rot(axis, deg):
 
 
 def watch(ur, rob):
-    """Record every move with the gripper state; detecting tags or joint moves while holding fails the test."""
+    """Record every move with the gripper state; using the camera or a joint move while holding fails the test."""
     log = []
     holding = lambda: rob.do.get(config.GRIP_CLOSE_DO, False)
     rob.moveL = lambda p, *a: (log.append(("L", to_T(p), holding())), setattr(rob, "T", to_T(p)), True)[2]
@@ -461,7 +449,13 @@ def watch(ur, rob):
         return orig_j(q, *a)
     rob.moveJ = moveJ
     detect = ur.cam.detect
-    ur.cam.detect = lambda tag_id: (pytest.fail("camera used while holding") if holding() else detect(tag_id))
+
+    def seen(tag_id):
+        if holding():
+            pytest.fail("camera used while holding - the station must be measured before picking")
+        log.append(("cam", None, False))
+        return detect(tag_id)
+    ur.cam.detect = seen
     return log
 
 
@@ -472,46 +466,36 @@ def carry_setup(setup):
     save("poses", {**load("poses"), "home": fake_q(to_T([0.3, 0, 0.5, np.pi, 0, 0]), 0)})
     ur.wait = teach_user(rob, [SLOT_UP, None, SLOT_APP, SLOT])
     ur.teach("slot1")
-    cam.tag = yaw([0.04, -0.03, 0], 5) @ cam.tag @ rot("x", 2)   # MiR parked elsewhere, tag seen 2 deg tilted
+    cam.tag = yaw([0.04, -0.03, 0], 5) @ cam.tag              # MiR parked somewhere else this time
     return ur, rob, cam
 
 
-def test_transfer_into_oven_never_tilts_the_crucible(carry_setup):
+def first_grip(log):
+    return next(k for k, (kind, T, h) in enumerate(log) if h)
+
+
+def test_transfer_into_oven_measures_first_then_carries(carry_setup):
     ur, rob, cam = carry_setup
     log = watch(ur, rob)
     FakeOven.calls = []
     ur.transfer("slot1", "oven1")
+    g = first_grip(log)
+    assert any(kind == "cam" for kind, _, _ in log[:g])                       # tag measured before picking
     held = [T for kind, T, h in log if kind == "L" and h]
-    assert held and all(tilt(T) < 1e-6 for T in held)                       # every carried pose exactly level
-    assert np.allclose(held[0][:3, 3], SLOT_APP[:3, 3])                     # first carried move: up out of the slot
-    assert np.allclose(held[-1][:3, 3], (cam.tag @ inv(yaw([0.5, 0.1, 0.0], 0)) @ GRASP)[:3, 3], atol=1e-6)
+    assert np.allclose(held[0], SLOT_APP)                                   # up out of the slot
+    assert np.allclose(held[-1], cam.tag @ inv(yaw([0.5, 0.1, 0.0], 0)) @ GRASP, atol=1e-6)  # where it was taught
     assert FakeOven.calls == [("open", "oven2"), ("close", "oven2")]
     assert not rob.do[config.GRIP_CLOSE_DO]                                 # let go in the oven
 
 
-def test_fetch_from_oven_measures_first_then_carries_level(carry_setup):
+def test_fetch_from_oven_measures_first_then_carries(carry_setup):
     ur, rob, cam = carry_setup
     log = watch(ur, rob)
     FakeOven.calls = []
     ur.transfer("oven1", "slot1")
     held = [T for kind, T, h in log if kind == "L" and h]
-    assert held and all(tilt(T) < 1e-6 for T in held)
-    assert np.allclose(held[-1], SLOT)                                      # set down in the slot
-    i = next(k for k, (kind, T, h) in enumerate(log) if h)                  # the gripper closed after this move:
-    assert tilt(log[i - 1][1]) < 1e-6                                       # gripped with a level gripper
+    assert held and np.allclose(held[-1], SLOT)                             # set down in the slot
     assert FakeOven.calls == [("open", "oven2"), ("close", "oven2")]
-
-
-def test_bad_route_is_refused_before_the_gripper_closes(carry_setup):
-    from ur5.arm import save, load
-    ur, rob, cam = carry_setup
-    targets = load("targets")
-    targets["slot1"]["path"] = [(SLOT_UP @ rot("x", 12)).tolist()]          # a waypoint taught 12 deg tilted
-    save("targets", targets)
-    rob.do = {}
-    with pytest.raises(RuntimeError, match="slot1 waypoint 1 is tilted 12 deg"):
-        ur.transfer("slot1", "oven1")
-    assert not rob.do.get(config.GRIP_CLOSE_DO)                             # never picked up
 
 
 def test_different_arm_configurations_refused(carry_setup):
@@ -520,22 +504,23 @@ def test_different_arm_configurations_refused(carry_setup):
     targets = load("targets")
     targets["slot1"]["q_grasp"] = fake_q(SLOT, 1)                           # slot taught with the wrist flipped
     save("targets", targets)
+    rob.do = {}
     with pytest.raises(RuntimeError, match="different arm configurations"):
         ur.transfer("slot1", "oven1")
+    assert not rob.do.get(config.GRIP_CLOSE_DO)                             # never picked up
 
 
-def test_pour_tilts_only_over_the_plate(carry_setup, monkeypatch):
+def test_pour_and_back_to_the_slot(carry_setup, monkeypatch):
     ur, rob, cam = carry_setup
     PLATE_APP = to_T([0.6, 0.25, 0.2, np.pi, 0, 0])
     POUR = to_T([0.6, 0.25, 0.2, np.pi, 0, 0]) @ rot("y", 70)
-    tag = cam.tag
     ur.wait = teach_user(rob, [VIEW, None, PLATE_APP, POUR])
     ur.teach("plate1", 0, pour=True)
     log = watch(ur, rob)
     ur.pour("slot1", "plate1")
-    held = [(T, i) for i, (kind, T, h) in enumerate(log) if kind == "L" and h]
-    tilted = [T for T, _ in held if tilt(T) > 1e-6]
-    assert len(tilted) == 1 and tilt(tilted[0]) == pytest.approx(70, abs=0.5)   # the pour itself, nothing else
-    assert np.allclose(held[-1][0], SLOT) and not rob.do[config.GRIP_CLOSE_DO]  # back in its slot, let go
+    held = [T for kind, T, h in log if kind == "L" and h]
+    tilts = [np.degrees(np.arccos(np.clip(-T[2, 2], -1, 1))) for T in held]
+    assert sorted(tilts)[-1] == pytest.approx(70, abs=0.5) and sorted(tilts)[-2] < 1   # tilted to pour once, only
+    assert np.allclose(held[-1], SLOT) and not rob.do[config.GRIP_CLOSE_DO]  # back in its slot, let go
     with pytest.raises(RuntimeError, match="not a pour spot"):
         ur.pour("slot1", "oven1")
